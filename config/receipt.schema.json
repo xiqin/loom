@@ -2,12 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/xiqin/loom/config/receipt.schema.json",
   "title": "loom Structured Receipts",
-  "description": "结构化收据 schema — 审批/实现/测试/审查/评估收据的统一容器。防止文本 PASS 伪造，绑定 artifact sha256/git tree/commit。",
-  "version": 1,
+  "description": "Structured receipts: integrity and optional externally trusted execution signatures.",
+  "version": 3,
   "type": "object",
   "required": ["kind", "stage", "created_at"],
   "additionalProperties": true,
   "properties": {
+    "schema_version": { "type": "integer", "enum": [1, 2, 3] },
     "kind": { "type": "string", "enum": ["approval", "implementation", "test", "review", "evaluation"] },
     "stage": { "type": "string" },
     "task_id": { "type": "string", "pattern": "^T\\d+$" },
@@ -23,6 +24,10 @@
     "diff_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "requirements": { "type": "array", "items": { "type": "string", "pattern": "^REQ-\\d{3,}$" } },
     "behaviors": { "type": "array", "items": { "type": "string", "pattern": "^REQ-\\d{3,}-B\\d{2,}$" } },
+    "resolved_findings": {
+      "type": "array", "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" }
+    },
     "evidence": {
       "type": "array",
       "items": {
@@ -31,15 +36,107 @@
         "additionalProperties": false,
         "properties": {
           "command": { "type": "string" },
-          "exit_code": { "type": "integer", "const": 0 },
+          "exit_code": { "type": "integer" },
           "log_file": { "type": "string" },
           "log_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
         }
       }
     },
-    "findings": { "type": "array", "items": { "$ref": "#/definitions/findingRef" } }
+    "findings": { "type": "array", "items": { "$ref": "#/definitions/findingRef" } },
+    "snapshot": { "$ref": "#/definitions/snapshot" },
+    "execution": { "$ref": "#/definitions/execution" },
+    "review": { "$ref": "#/definitions/review" },
+    "signature": {
+      "type": "object",
+      "required": ["algorithm", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": { "const": "ed25519" },
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$" }
+      }
+    }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["schema_version"],
+        "properties": { "schema_version": { "const": 2 } }
+      },
+      "then": {
+        "required": ["snapshot", "execution", "verdict", "evidence"],
+        "properties": {
+          "snapshot": { "$ref": "#/definitions/snapshot" },
+          "execution": { "$ref": "#/definitions/execution" },
+          "verdict": { "type": "string" },
+          "kind": { "const": "test" },
+          "evidence": { "minItems": 1, "type": "array" }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["schema_version"],
+        "properties": { "schema_version": { "const": 3 } }
+      },
+      "then": {
+        "required": ["snapshot", "review", "verdict", "task_id", "actor"],
+        "properties": {
+          "kind": { "const": "review" },
+          "snapshot": { "$ref": "#/definitions/snapshot" },
+          "review": { "$ref": "#/definitions/review" },
+          "verdict": { "type": "string" },
+          "task_id": { "type": "string" },
+          "actor": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        }
+      }
+    }
+  ],
   "definitions": {
+    "review": {
+      "type": "object",
+      "required": ["role", "report_file", "report_sha256", "findings_file", "findings_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "report_file": { "type": "string", "minLength": 1 },
+        "report_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "findings_file": { "type": "string", "pattern": "^findings/[^/\\\\]+\\.json$" },
+        "findings_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["algorithm", "sha256", "git_commit", "file_count", "input_count"],
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": { "const": "git-worktree-sha256-v1" },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "git_commit": { "type": "string", "pattern": "^[a-f0-9]{40,64}$" },
+        "file_count": { "type": "integer", "minimum": 0 },
+        "input_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": ["runner", "run_id", "command", "args", "cwd", "started_at", "finished_at", "exit_code", "signal", "timed_out", "output_limited", "snapshot_before", "snapshot_after"],
+      "additionalProperties": false,
+      "properties": {
+        "runner": { "const": "loom-verification-runner-v1" },
+        "run_id": { "type": "string", "format": "uuid" },
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "cwd": { "type": "string", "minLength": 1 },
+        "started_at": { "type": "string", "format": "date-time" },
+        "finished_at": { "type": "string", "format": "date-time" },
+        "exit_code": { "type": ["integer", "null"] },
+        "signal": { "type": ["string", "null"] },
+        "timed_out": { "type": "boolean" },
+        "output_limited": { "type": "boolean" },
+        "error": { "type": ["string", "null"] },
+        "snapshot_before": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "snapshot_after": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "findingRef": {
       "type": "object",
       "required": ["id", "severity"],

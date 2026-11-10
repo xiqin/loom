@@ -1,20 +1,23 @@
 # 图后端与记忆同步检查清单
 
-> **图后端抽象原则**：AI 只调用 loom 暴露的固定 MCP 工具（`loom_graph_status`、`loom_graph_query`、`loom_graph_sync`），由 loom 内部根据 `.loom/graph.config.json` 选择后端执行。配置不存在时默认 codegraph（向后兼容）。后端不可用时跳过图索引同步。
+> **实际能力优先**：使用当前宿主真实可调用的图工具；已有 `.codegraph/` 时可直接使用
+> `codegraph_explore`。文档或配置中的 `loom_graph_*` 名称不证明封装已可调用。
+> 当前 `loom index` CLI 仅委派 codegraph；未启用的后端不自动初始化。
 
 ## 变更检测 → 更新映射
 
 ### 图后端可用
 
-只需确认图后端已同步（`loom_graph_sync` 或 `loom index --check`）。无需手动更新任何 Markdown 文件。
+确认实际后端的同步/状态结果；`loom index --check` 只代表 codegraph 路径。
+不要把跳过、工具不可用或另一个后端的状态报成已同步。
 
 | 查询需求 | 使用工具 |
 |---------|---------|
-| 查找符号定义/上下文 | `loom_graph_query(capability="definition")` |
-| 调用链追踪 | `loom_graph_query(capability="callers")` / `"callees"` |
-| 改动影响范围 | `loom_graph_query(capability="impact")` |
-| 模块/文件结构 | `loom_graph_query(capability="explore")` |
-| 按名称搜索符号 | `loom_graph_query(capability="symbolSearch")` |
+| 查找符号定义/上下文 | 实际图工具的定义/上下文查询；例如 codegraph_explore |
+| 调用链追踪 | 实际支持的 callers/callees 或 explore |
+| 改动影响范围 | 实际支持的 impact/references；不支持则源码补充 |
+| 模块/文件结构 | 实际支持的 explore |
+| 按名称搜索符号 | 实际支持的符号查询 |
 
 > 后端能力不足时（例如 `impact` 返回 `false`/`partial`/`viaExplore`），用 `references` 或 `explore` 降级，并报告“影响范围可能不完整”。
 
@@ -41,8 +44,8 @@
 
 ## 更新顺序
 
-1. **先检测** — 确认变更范围 + 调 `loom_graph_status` 检测图后端可用性和能力
+1. **先检测** — 确认变更范围及实际工具、索引新鲜度与能力；不假装已调用缺失 API
 2. **选择路径**：
-   - **图后端可用** → `loom_graph_sync` 确认同步，无需更新 Markdown 索引
+   - **图后端可用** → 用实际可用的后端同步路径确认结果，无需更新 Markdown 索引
    - **图后端不可用** → 跳过图索引同步，用源码搜索兜底
 3. **更新 Memory/ENTRY** — 按需

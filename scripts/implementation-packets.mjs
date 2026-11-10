@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { parseArgs } from 'node:util';
 import { generateImplementationPacket, validateImplementationPacket } from '../src/core/implementation-packets.js';
 
 const args = process.argv.slice(2);
@@ -21,7 +20,7 @@ if (!command || !specDir || !taskId) {
 }
 
 if (command === 'generate') {
-  const result = generateImplementationPacket(specDir, taskId);
+  const result = generateImplementationPacket(specDir, taskId, { force: args.includes('--force') });
   if (!result.ok) {
     console.error(`ERROR: ${result.error}`);
     process.exit(1);

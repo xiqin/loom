@@ -1,28 +1,26 @@
 ---
 name: loom-subagent-driven-development
 description: >
-  Execute plan tasks via isolated subagents with reviewer checkpoints. Handles DONE/BLOCKED/NEEDS_CONTEXT states.
-  Use when: a confirmed plan should be implemented through isolated subagents with reviewer checkpoints.
-when_to_use: Execute a confirmed plan through isolated subagents with reviewer checkpoints.
+  Execute confirmed tasks with review and verification checkpoints; use isolated subagents only for clear context or isolation benefits.
+  Use when: implementing an approved plan locally or through available, authorized isolated subagents.
+when_to_use: Execute an approved plan with evidence and review; choose isolation only when it has a concrete benefit.
 argument-hint: <spec_dir>
 user-invocable: true
 ---
 
-# Subagent 编码执行
+# 按需隔离的编码执行
 
 ## 触发条件
 
-**重要：subagent 模式会增加约 4-15x token 消耗，不应默认用于所有任务。**
+默认主执行者保持需求上下文。没有本项目实测证据，不宣称 subagent 的固定成本倍数或成功率。
 
-仅在以下条件满足**任意一条**时才使用本 skill：
+仅在实际可用且获授权的工具上，针对以下明确收益选择隔离模式：
 
-- 涉及 3 个以上 task 文件
-- 预计改动 5 个以上源文件
-- 需要跨模块搜索或并行探索
-- 有安全、数据一致性、迁移或权限风险
-- 主上下文已严重污染，需要隔离重试
+- 独立任务没有共享写入冲突，并行能降低实际等待。
+- 只读审查或高风险实验需要独立上下文；注明这不等于 OS 权限隔离。
+- 主上下文已明显污染，结构化交接后隔离重试有具体收益。
 
-**不满足以上条件时，由主 agent 直接执行，不派发 subagent。**
+文件数、task 数和角色数只是风险信号，不自动要求派发。没有可调用的子任务工具时由主 agent 执行，真实记录自审，不伪造独立 reviewer。
 
 此外仍需满足：
 
@@ -36,7 +34,7 @@ user-invocable: true
 
 ## 核心机制
 
-每个 task 派发一个 fresh subagent；实现后由 reviewer 做合并审查（spec 合规 + 代码质量）。审查、测试或验证失败时，提取修复指令，派发 implementer 的修复模式，只传递修复指令 + `.loom/contexts/subagent-context.md`。
+默认由主 agent 完成实现、重构、行为测试和证据记录；审查从已批准需求和实际代码分别取证。选择隔离模式后才按下述子任务循环派发。自审与独立审查必须区分标注；若工作流明确要求独立或可信审查而当前无法提供，保持阻断，不降级为自填 PASS。
 
 每个 fresh subagent 都必须以 task handoff 作为跨会话边界：上游只传递必要 spec 片段、task、subagent-context 和相关 handoff，不把主会话的原始讨论、大段搜索输出或长日志整体塞入子会话。
 
@@ -66,7 +64,7 @@ timeout_minutes: 30     # 单个 subagent 的超时时间（分钟）
 loom tasks --spec-dir specs/<date+feature>
 ```
 
-输出会告知哪些 task 可以并行（无 owns 冲突 + 无依赖），哪些必须串行。**以此结果决定派发策略，而非自行判断**。
+输出告知哪些 task 无 owns 冲突及依赖；它只说明可并行，不证明应该并行。主线阻塞工作仍由当前 agent 处理。
 
 ## Handoff 协议（任务交接）
 
@@ -95,7 +93,7 @@ loom tasks --spec-dir specs/<date+feature>
 2. 读取 `specs/<date+feature>/requirements.json` 与 `specs/<date+feature>/traceability.json`，确认每个 task frontmatter 的 `behavior_ids` 已在账本中映射到该 task。
 3. 读取 `.loom/workflow.yaml` 的 `defaults`，获取 `max_retries` 和 `timeout_minutes`；当前 step 有 `config` 字段时以 step 级别为准。
 4. 读取 `.loom/contexts/subagent-context.md`，必要时读取 `specs/<date+feature>/spec.md` 相关章节。
-5. 对每个 task，执行以下循环（`retry_count` 初始为 0）：
+5. 仅在已选择隔离模式时，对每个 task 执行以下循环（`retry_count` 初始为 0）；本地执行也须满足相同的需求、审查与证据义务，不虚构派发动作：
 
    ```
    LOOP:
@@ -125,7 +123,7 @@ loom tasks --spec-dir specs/<date+feature>
    ```
 
 6. 每个 task PASS 后，更新 `specs/<date+feature>/traceability.json`：该 task 的每个 `behavior_ids` 都必须补齐真实持久化测试文件引用到 `tests`，并记录对应 evidence 引用到 `evidence`。
-7. 所有 task PASS 后，派发 test-reporter。
+7. 所有 task PASS 后，执行 test-reporter 的报告职责；仅在已选隔离模式且工具可用时派发。
 8. test-reporter 编写持久化集成测试、运行回归测试、对照 spec/requirements/traceability 验证并输出 `specs/<date+feature>/test-report.md`，同时复核 `traceability.json` 中每个 behavior 的 `tests` 和 `evidence` 都指向真实文件。
 9. test-reporter FAIL 时提取修复指令，派发 implementer（修复模式），再重跑 test-reporter。
    - test-reporter 的修复重试同样受 `max_retries` 限制，超限触发熔断。
@@ -223,7 +221,7 @@ planning 阶段只负责把 `requirements.json` 中的 REQ 与 behaviors 映射�
 <!-- loom:generate:model-selection -->
 ## 模型选择策略
 
-使用最强大的模型来处理每个角色，以节省成本并提高效率：
+以下为未经本项目真实任务集校准的启发式候选，不承诺固定成本或成功率。实际选择须符合可用模型、预算、任务风险和后续评测结果，不按角色数强制分配模型：
 
 **机械实现任务**（隔离函数、1-2 个文件、Requirement ID 与验收映射完整、上下文无 UNKNOWN）：使用快速、便宜的模型。只有事实已落盘且不存在接口/安全判断时，才把任务视为机械实现
 
@@ -241,4 +239,4 @@ planning 阶段只负责把 `requirements.json` 中的 REQ 与 behaviors 映射�
 
 ## 完成条件
 
-全部 task、reviewer、test-reporter 通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。阶段结束后压缩原始派发记录、review 往返和长测试日志；下一阶段只依赖 `specs/<date+feature>/spec.md`、`specs/<date+feature>/requirements.json`、`specs/<date+feature>/plan.md`、`specs/<date+feature>/tasks/`、`specs/<date+feature>/traceability.json`、`specs/<date+feature>/test-report.md`、`specs/<date+feature>/progress.md` 和必要 handoff。
+全部 task、所需真实审查和测试报告通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。报告区分本地自审、独立审查和外部可信收据；不能把同一执行者换角色名当作独立证据。宿主实际支持时再执行原生压缩；不支持时保存 handoff 并报告门禁限制，不伪造 compression_confirmed。

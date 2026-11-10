@@ -345,9 +345,14 @@ specs/2026-05-27+user-auth/
   progress.md             ← 由 state-store 增量更新（只读视图，阶段变化追加变更日志）
 ```
 
-每一层的写入者唯一，不需要锁、不需要事务。
+协作写入依赖已有 spec/task 锁、输入复核和原子文件发布；角色名不等于唯一写入者，
+普通本地锁也不隔离不合作进程。
 
-handoff 是跨阶段、跨 task 的上下文压缩入口：阶段结束时写 `handoffs/<stage>.json`，task 完成时写 `handoffs/<task-id>.json`。CLI 使用 `loom handoff write --spec-dir <dir> --stage <stage> ...` 或 `--task <id>`；MCP 使用 `loom_write_handoff` 或 `loom_stage_checkpoint`。写入后 `state-store` 会自动刷新 `progress.md` 的 Handoffs 摘要，`loom status --spec-dir <dir>` 会展示 `status`、`summary` 和 artifacts；`status` 只允许 `done`、`partial`、`blocked`、`failed`。阶段 handoff 写入后，宿主 AI 先调用自身的上下文压缩能力，再用 `loom_advance_pipeline compression_confirmed=true` 或 `loom run --advance --compression-confirmed` 推进。
+handoff 是跨阶段、跨 task 的事实导航入口：阶段结束写 `handoffs/<stage>.json`，
+task 完成写 `handoffs/<task-id>.json`，由实际可用的 CLI/MCP 正常 API 发布。
+state-store 刷新 progress 摘要；status 只允许 done、partial、blocked、failed。
+Handoff 不证明宿主已压缩。只有真正执行原生压缩后才确认 compression_confirmed；
+没有该能力而当前 workflow 要求此门禁时报告阻断，不把只写了交接等同于已压缩。
 
 ### 结构化记忆
 

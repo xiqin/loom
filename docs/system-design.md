@@ -83,7 +83,7 @@ Loom 是 AI 工程化框架，基于**技能（Skill）+ 流水线（Pipeline）
 | MCP | mcp/tools.js | 16 个工具定义 + executeToolCall 分发 |
 | MCP | mcp/session-store.js | 会话绑定（spec_dir + 工具分组延迟加载） |
 | Core | pipeline-engine.js | 流水线状态机：初始化、推进、审批、失败、恢复 |
-| Core | pipeline-selector.js | AI 自主流程选择：信号收集、规则短路、AI fallback、规则兜底、校验修正 |
+| Core | pipeline-selector.js | supplied/AI assessment 获取事实，确定性选择风险、治理和步骤，兼容短路与保守兜底 |
 | Core | state-store.js | 流水线状态 + 任务状态持久化（JSON 文件），支持 dynamic_steps |
 | Core | artifact-checker.js | 产物完整性检查（存在性 + 占位符扫描） |
 | Core | compliance-tracker.js | 合规率追踪和历史记录 |
@@ -441,15 +441,20 @@ specs/<date+feature>/
 | chore | executing → verification | 低风险改动，无需审批和对抗审查 |
 | qa | qa-analysis → qa-design → qa-approved → qa-execution → qa-signoff → qa-report | QA 验收流水线，含两次 human-approval gate |
 
-凡 step.outputs 声明 `handoffs/<stage>.json` 的阶段，都必须在推进前写入对应阶段 handoff；终止阶段同样先校验 outputs，再返回流水线已结束。阶段 handoff 写入后，宿主 AI 必须立即调用当前环境的上下文压缩能力压缩旧阶段原始对话和长日志，再以 `compression_confirmed=true` 调用 MCP `loom_advance_pipeline`，或用 CLI `loom run --advance --compression-confirmed` 推进。`loom_stage_checkpoint` 只负责写 handoff 和返回紧凑上下文，不在同一次调用内推进，避免跳过可插入的自动压缩点。未声明 handoff output 的阶段不会触发上下文压缩门禁。
+step.outputs 声明 `handoffs/<stage>.json` 时，先写对应 handoff；终止阶段同样校验 outputs。
+仅当宿主确实支持并执行原生压缩后，才以 `compression_confirmed=true` 或
+`--compression-confirmed` 确认。checkpoint 只写交接，不证明压缩；宿主不支持且当前
+流程要求此门禁时保持阻断，报告需切换宿主或显式迁移，不能伪造确认或删除 output 绕过。
+未声明 handoff output 的阶段不触发该确认门禁；此 flag 不是运行时能力认证。
 
 **动态选择模式**（`loom run --auto --request "<text>"` 或 MCP `loom_select_pipeline`）：
 
-PipelineSelector 从 `step_catalog` 中按需组合步骤，三段决策：
+PipelineSelector 从当前 `step_catalog` 组合步骤，先取事实：
 
-1. **规则短路**：关键词命中 → 固定步骤，0 token
-2. **AI fallback**：信号模糊 + aiClient 注入 → AI 从 catalog 选步骤
-3. **规则兜底**：无 AI 或 AI 失败 → 按风险等级生成基础流程
+1. **supplied assessment**：有效的调用方事实优先
+2. **AI assessment**：注入 aiClient 时提取事实，模型不直接决定 steps
+3. **兼容短路**：没有有效 assessment 时按当前配置匹配
+4. **保守兜底**：无完整事实时保留适当风险与治理；已有文件不自动决定治理级别
 
 选择结果经 `_validateAndFix` 校验：must_include、dependency_closure、never_skip_gates、max_steps。默认首次选择必须只返回结果，不写状态；AI 工具向用户打印选择来源、风险等级、步骤顺序和理由，并等待用户明确确认后，才能通过 `loom run --auto` 或 MCP `loom_select_pipeline initialize=true` 写入 `pipeline.state.json` 的 `dynamic_steps`；`progress.md` 自动记录当前阶段和动态步骤，供后续无上下文续跑。需要先审查或手动调整时，可用 `loom select` 生成 `pipeline-plan.md` 后再 `--approve-pipeline`。
 

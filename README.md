@@ -2,6 +2,13 @@
 
 AI 工程化框架。把需求、规范、上下文、执行过程"织"成一套稳定工程流程。
 
+## 维护本仓库
+
+日常需求、编码和验收从[日常开发](docs/daily-development.md)开始；
+已验证范围与未证明项见[当前验证状态](docs/verification-status.md)。
+维护本仓库无需初始化 `.loom`。下文安装/初始化流程面向将 Loom 接入其他项目，
+不构成本仓库开发任务的默认前置步骤。
+
 ## loom 是什么
 
 - 一套 **skills + commands + hooks** 的集合，注入到 AI 编程工具中
@@ -71,7 +78,10 @@ loom install --tool claude-code
 ```bash
 loom doctor    # 诊断安装状态
 loom list      # 列出可用 skills 和 commands
+loom list --type skills --json  # 供自动化读取完整技能描述
 ```
+
+JSON 字段、排序、错误和退出码约定见[列表输出](docs/list-output.md)。
 
 ### MCP 性能开关
 
@@ -249,16 +259,17 @@ npm run traceability:check -- --spec-dir specs/feat --required
 ### 代码审查
 
 <!-- loom:generate:review-summary -->
-### 6 维审查
+### 7 维审查
 
 | 维度 | 关键检查项 |
 |------|----------|
 | 架构合规 | 是否遵循项目架构分层（从 constitution.md 读取）、是否存在跨层调用 |
-| 代码质量 | 是否使用了项目禁止的调试函数、SQL 是否参数化（防注入） |
-| 安全风险 | SQL 注入检查、认证/授权是否正确 |
-| 性能隐患 | N+1 查询检查、分页查询是否使用框架分页组件 |
-| 规范一致性 | 命名是否符合项目规范、响应格式是否统一 |
-| 变更影响范围 | 本次变更的函数、接口、类型是否被其他模块引用（codegraph 可用时查 codegraph_impact/codegraph_callers，否则用源码搜索补充判断）、公开接口的参数签名是否变化（新增必填参数、删除字段、类型变更） |
+| 代码质量 | 命名、职责和控制流是否便于人工理解及后续修改、是否沿用目标项目的错误处理、日志和配置约定 |
+| 安全风险 | 授权和输入验证是否与已批准需求一致、敏感信息是否进入源码、日志、报告或公开输出 |
+| 性能隐患 | 时间、内存、输出和并发是否符合项目的实际预算、循环内 IO、重复解析和资源生命周期是否形成热点 |
+| 规范一致性 | 命名是否符合项目规范、CLI、API、事件或组件输出是否遵循项目已有契约 |
+| 变更影响范围 | 使用当前实际可用的图工具或源码搜索识别变更的调用方和影响半径；明确不支持或索引过期的限制、公开接口的参数签名是否变化（新增必填参数、删除字段、类型变更） |
+| 复杂度与必要性 | 新增构造参数、接口、方法或转发层是否有当前生产调用方和独立业务理由、通用策略、插件或业务抽象是否对应至少两个真实生产场景；不是机械要求两个实现类 |
 <!-- /loom:generate:review-summary -->
 
 ## Skills（22 个）
@@ -275,7 +286,7 @@ npm run traceability:check -- --spec-dir specs/feat --required
 | loom-writing-plans | `specs/<date+feature>/plan.md` | 分层拆解 task, +模型选择、类型一致性检查 |
 | loom-analyze-artifacts | `specs/<date+feature>/artifact-analysis.json` | planning 后审批前跨产物一致性只读分析 |
 | loom-using-git-worktrees | feature 分支 | 创建隔离分支, +测试基线验证 |
-| loom-subagent-driven-development | 源码 + 测试报告 | Subagent 派发 + 双重审查,独立模板文件、4种状态处理 |
+| loom-subagent-driven-development | 源码 + 测试报告 | 主执行者工作；按收益选择隔离，真实审查/回归与交接证据 |
 | loom-converge | `specs/<date+feature>/convergence-report.json` | executing 后 verification 前对照意图清单，missing/partial 回流 executing |
 | loom-omission-hunter | `specs/<date+feature>/findings/omission-hunter.json` | 只读对抗式审查，负空间检查（应存在但不存在） |
 | loom-verification-before-completion | 验证报告 | 完成前验证, +Spec覆盖、类型一致性、编译测试 |
@@ -287,7 +298,7 @@ npm run traceability:check -- --spec-dir specs/feat --required
 | ----------------- | ---------------------------------- |
 | loom-init-project | 项目初始化（扫描 + 生成宪章/记忆/入口） |
 | loom-router | 轻量入口路由（分流到 skill 或 pipeline selector，不写流水线状态） |
-| loom-pipeline-selector | 开发流水线步骤选择（确认后写入 dynamic_steps） |
+| loom-pipeline-selector | 事实评估后确定性选择步骤，明确确认后写入 dynamic_steps |
 | loom-using-loom | loom 框架使用指南（本 skill） |
 
 **通用 Skills：**
@@ -317,6 +328,8 @@ npm run traceability:check -- --spec-dir specs/feat --required
 
 | 文档 | 说明 |
 | --- | --- |
+| `docs/daily-development.md` | 本仓库中文开发入口、检查命令与交付清单 |
+| `docs/verification-status.md` | 已验证能力、实验结果和不可推导的结论 |
 | `docs/pipeline-reliability-improvement-plan.md` | 流水线可靠性改进方案（P0/P1/P2 完整设计与落地清单） |
 | `docs/pipeline-validators.md` | 流水线声明式 validator 注册表、审批门禁、handoff 指纹、防漂移测试 |
 | `docs/traceability-ledger.md` | 结构化账本 `requirements.json` / `traceability.json` 字段、维度白名单、校验阶段、CLI |

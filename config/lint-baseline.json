@@ -1,0 +1,1082 @@
+{
+  "schema_version": 1,
+  "assurance": "visible-existing-debt-not-quality-approval",
+  "files": [
+    {
+      "file": "hooks/handlers/health-check.cjs",
+      "sha256": "aeebbe598f78098d78ad6bcb280869eb804c70fb9d4c628c998446861c42d941",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 47,
+          "column": 11,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "hooks/run-hook.js",
+      "sha256": "bd3596c428eb5652a7b336fbf9563a62b1422175fd9822c515a418557959356d",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 167,
+          "column": 1,
+          "message": "Async function 'executeHook' has a complexity of 30. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "scripts/generate-incremental.mjs",
+      "sha256": "19548a858f1041b6473d4a47df4234dab68e17bb14e08b64af11554b7724bf0e",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 193,
+          "column": 12,
+          "message": "'err' is defined but never used. Allowed unused caught errors must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "scripts/generate-skills-catalog.mjs",
+      "sha256": "cf10589bf1cf471c7845ac66fd996e4a5e0ee2ce85d36abba2c4e1ff5af405c6",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 38,
+          "column": 10,
+          "message": "'loadSkills' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 56,
+          "column": 15,
+          "message": "'key' is assigned a value but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 115,
+          "column": 11,
+          "message": "'totalSteps' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/adapters/base.js",
+      "sha256": "75c91a630b561ac9fb788d95ed1f6ba64ad0f1165f047ed801795616ed5dd6e2",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 7,
+          "column": 7,
+          "message": "'PROJECT_ROOT' is assigned a value but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 61,
+          "column": 13,
+          "message": "'loomRoot' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 162,
+          "column": 16,
+          "message": "'loomRoot' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 162,
+          "column": 26,
+          "message": "'version' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 162,
+          "column": 35,
+          "message": "'log' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 164,
+          "column": 19,
+          "message": "'loomRoot' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 164,
+          "column": 29,
+          "message": "'version' is defined but never used. Allowed unused args must match /^_/u."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 164,
+          "column": 38,
+          "message": "'log' is defined but never used. Allowed unused args must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "src/adapters/claude-code.js",
+      "sha256": "fa2ebc95c4979c82df5aac206a772b2243193a994d0603d96530c01d52e65e28",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 134,
+          "column": 92,
+          "message": "Empty block statement."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 135,
+          "column": 110,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/adapters/cursor-converter.js",
+      "sha256": "8a0e705fd05b1c1ab2191562eb5be7afcf4bdb56f4a4257709a85536964fa09a",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 6,
+          "column": 7,
+          "message": "'SKILLS_DIR' is assigned a value but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 238,
+          "column": 32,
+          "message": "'name' is defined but never used. Allowed unused args must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "src/adapters/cursor.js",
+      "sha256": "9638f36261fa10b935c7904660d4cf2de94101af1f4779ce0e087f06f7ed7d19",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 94,
+          "column": 13,
+          "message": "'loomRoot' is defined but never used. Allowed unused args must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "src/adapters/opencode.js",
+      "sha256": "583035dc8770b04f41e83a39eb221cfb5a17c19d432a55477b127560b4298bc0",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 31,
+          "column": 13,
+          "message": "'loomRoot' is defined but never used. Allowed unused args must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/doctor.js",
+      "sha256": "11a1f2337eb030abce225726284f3d8c6af635776b34f3b3d0b61030f8e8b82c",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 434,
+          "column": 11,
+          "message": "Empty block statement."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 438,
+          "column": 10,
+          "message": "'checkCursorMdc' is defined but never used."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 534,
+          "column": 1,
+          "message": "Function 'printContractDiagnostics' has a complexity of 27. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/finalize.js",
+      "sha256": "a7868163d164427d3eda788b28a8db5744da704976a9f1538664d5460a164823",
+      "diagnostics": [
+        {
+          "rule": "no-useless-assignment",
+          "severity": 2,
+          "line": 25,
+          "column": 7,
+          "message": "The value assigned to 'workflow' is not used in subsequent statements."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/handoff.js",
+      "sha256": "ae5834afb78e8e4373d52dd8aea6f0824b198d86b58576881597fdc83083d0db",
+      "diagnostics": [
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 19,
+          "column": 5,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/install.js",
+      "sha256": "b97e6e22226b8c28c7935e108d48ee9584d164c13db9a146176e7c931e69f382",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 24,
+          "message": "'existsSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 15,
+          "column": 56,
+          "message": "'force' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/list.js",
+      "sha256": "0082e021e5d8c5ec8345128a30fcf515f9297e8b691ee079083380a71938fa6f",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 24,
+          "column": 19,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/policy.js",
+      "sha256": "46bd8e7410e5d4b478e787d9c133787f11e2f319256ed21af3fbcfef84b26b0d",
+      "diagnostics": [
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 38,
+          "column": 9,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/run.js",
+      "sha256": "4c2cf49b423d5a0a250b25e9423fefec77cf869b220aa6f1791d7b7c76cafa94",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 40,
+          "column": 16,
+          "message": "Async function 'run' has a complexity of 29. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/start.js",
+      "sha256": "d97eb852d4405324b13b405fdce46009789c6fe7ebf9a2577f3fa7f729308758",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 15,
+          "column": 49,
+          "message": "'statSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 16,
+          "column": 16,
+          "message": "'relative' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/status.js",
+      "sha256": "66380024de4182caf7d111775ae4e1ca7e0e8b8f9c326b85924957522d81b558",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 33,
+          "column": 16,
+          "message": "Async function 'status' has a complexity of 36. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/uninstall.js",
+      "sha256": "5a7f74430f3433d18c005a23fdc363c703c2c12bfea913d30e872c85ba209a64",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 17,
+          "column": 9,
+          "message": "'version' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/commands/update.js",
+      "sha256": "3683c6e4fe9a85f071dae8f4d01eb8e916b93be2ece8c615e0ae8037610fbb04",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 24,
+          "message": "'existsSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 36,
+          "message": "'readdirSync' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/core/artifact-checker.js",
+      "sha256": "e018512c861b90063e4c9895ded50b17a63ae0c6715cefbbdc86b81abe621b68",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 103,
+          "column": 8,
+          "message": "Function 'validateReportEvidence' has a complexity of 67. Maximum allowed is 25."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 225,
+          "column": 13,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/compliance-tracker.js",
+      "sha256": "a789d25b5e65768347327cb0c200b6d40a7291a6a08e5366177f4ee286a4b378",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 15,
+          "column": 16,
+          "message": "'basename' is defined but never used."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 86,
+          "column": 13,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/evaluators.js",
+      "sha256": "dcd69a4065a5233c70e5ae8ecd3d545a258f3a2ffbe1554da77c97b9a643a4ce",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 105,
+          "column": 15,
+          "message": "'reqId' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "src/core/evidence-store.js",
+      "sha256": "5d070d75883bc6537cba2dded8c342a19cc5708c4ba62db7791d0f712ccd686c",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 233,
+          "column": 1,
+          "message": "Function 'summarizeRecord' has a complexity of 45. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/lock.js",
+      "sha256": "837fd07278079a8e921408dd4f8b23a123729ee3131c84749a46004913ee18ea",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 140,
+          "column": 59,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/memory-store.js",
+      "sha256": "be80d7bec1861b82c15ba2af50820b64f79c7178465f3322079b4b60466f3407",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 27,
+          "column": 49,
+          "message": "Empty block statement."
+        },
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 85,
+          "column": 7,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        }
+      ]
+    },
+    {
+      "file": "src/core/pipeline-engine.js",
+      "sha256": "2d9068ccfc85b847e41a9305dc1b16bd151ff93e634f9f2dbe8be6684a876fd0",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 335,
+          "column": 11,
+          "message": "'result' is assigned a value but never used."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 553,
+          "column": 3,
+          "message": "Method 'initialize' has a complexity of 28. Maximum allowed is 25."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 639,
+          "column": 3,
+          "message": "Method 'advance' has a complexity of 38. Maximum allowed is 25."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 989,
+          "column": 13,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/pipeline-selector.js",
+      "sha256": "75a9080356df6551fc97540438bd4c4e39f5ea40a35cf6f12cbc9095d55131c4",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 444,
+          "column": 11,
+          "message": "'catalog' is assigned a value but never used."
+        },
+        {
+          "rule": "no-useless-escape",
+          "severity": 2,
+          "line": 448,
+          "column": 75,
+          "message": "Unnecessary escape character: \\-."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 587,
+          "column": 3,
+          "message": "Method '_stepFromCatalog' has a complexity of 66. Maximum allowed is 25."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 701,
+          "column": 20,
+          "message": "'signals' is defined but never used. Allowed unused args must match /^_/u."
+        }
+      ]
+    },
+    {
+      "file": "src/core/receipts.js",
+      "sha256": "39ac3aaf120ff36d1ef85e0fea5d8499afc42cbd66ca4eecb93c187f1dfafeda",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 96,
+          "column": 8,
+          "message": "Function 'buildReceipt' has a complexity of 31. Maximum allowed is 25."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 146,
+          "column": 11,
+          "message": "'signature' is assigned a value but never used."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 192,
+          "column": 8,
+          "message": "Function 'validateReceiptFile' has a complexity of 61. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/requirement-intent.js",
+      "sha256": "97dafe3e74284180da846434de4928434cef1d0237dbda9b098458e23e19e70b",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 136,
+          "column": 1,
+          "message": "Function 'checkIntent' has a complexity of 38. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/review-gates.js",
+      "sha256": "85bc5fb21882f182721e0c862cc790248ab0c8879aeed5ae0a9580ed1755ba21",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 20,
+          "column": 8,
+          "message": "Function 'validateBlockingFindings' has a complexity of 26. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/state-store.js",
+      "sha256": "c1e2508c7add4acb029c616d2b4dd9c73154ebceaaba8aa94d2c5133e4ec8506",
+      "diagnostics": [
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 45,
+          "column": 17,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        },
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 48,
+          "column": 5,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 69,
+          "column": 49,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/task-lock.js",
+      "sha256": "15474b866c5a90c5bdad3c11d70b022e0d23f80684bb3ec65155ababd01a8e07",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 10,
+          "column": 10,
+          "message": "'dirname' is defined but never used."
+        },
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 224,
+          "column": 54,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "src/core/traceability.js",
+      "sha256": "4af61a1f39cd94c665d838315cbb26210f40de1f5ef0d30f45a5eb20efc0cb05",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 41,
+          "column": 8,
+          "message": "Function 'validateTraceabilityFile' has a complexity of 27. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/verification-runner.js",
+      "sha256": "0393ca3800e8bf9d5dc863f171702c3a770ab03a7d6de0d08926373d75ad5e94",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 78,
+          "column": 8,
+          "message": "Async function 'runVerification' has a complexity of 46. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/core/workflow-contract.js",
+      "sha256": "3beabc914d0d4a38bf17b3347d31e60cf148cffb49e34a54ba8f104e99fc4f56",
+      "diagnostics": [
+        {
+          "rule": "no-control-regex",
+          "severity": 2,
+          "line": 49,
+          "column": 46,
+          "message": "Unexpected control character(s) in regular expression: \\x00, \\x1f."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 86,
+          "column": 8,
+          "message": "Function 'validateStepDefinitions' has a complexity of 62. Maximum allowed is 25."
+        },
+        {
+          "rule": "preserve-caught-error",
+          "severity": 2,
+          "line": 182,
+          "column": 5,
+          "message": "There is no `cause` attached to the symptom error being thrown."
+        }
+      ]
+    },
+    {
+      "file": "src/core/workflow-migration.js",
+      "sha256": "5fd9d66c2dc7d02a70c89f289fad9613fcd11cf73185067bdbc17cea1a9e59a5",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 35,
+          "column": 11,
+          "message": "'approval_sha256' is assigned a value but never used."
+        },
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 94,
+          "column": 1,
+          "message": "Function 'inputPayloads' has a complexity of 38. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/mcp/server.js",
+      "sha256": "d4f237c1043c14e9ca6d0bb9b2a275a76838636e140f62f64b3f4d4e5ee0c1c1",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 216,
+          "column": 1,
+          "message": "Async function 'handleRequest' has a complexity of 30. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "src/mcp/tools.js",
+      "sha256": "107761d85f779273a7da987730daf2776987a18dbddb5fe531bbe8771a4d7e2a",
+      "diagnostics": [
+        {
+          "rule": "complexity",
+          "severity": 1,
+          "line": 825,
+          "column": 8,
+          "message": "Async function 'executeToolCall' has a complexity of 104. Maximum allowed is 25."
+        }
+      ]
+    },
+    {
+      "file": "tests/adapters/claude-code.test.js",
+      "sha256": "98f751c53793051952cb5f95a3395af81a4c39462700f4a055d140c1c02cd1fe",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 29,
+          "message": "'existsSync' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/adapters/copilot.test.js",
+      "sha256": "0b4e6c1fd5d18e392d87e75f8b48be6292808a5847c643db1dfa1fb8210319c4",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 48,
+          "column": 11,
+          "message": "'log' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/adapters/cursor.test.js",
+      "sha256": "3c37bb68942f097d648fefd4b59d838e21db014e825833fcfec0c3110d9179f8",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 70,
+          "message": "'readdirSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 118,
+          "column": 11,
+          "message": "'log' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/adapters/opencode.test.js",
+      "sha256": "3763d9c8515fa96bbd523825f5d3e11e0b701423bfc5561402429df8b4509ffa",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 23,
+          "column": 27,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "tests/commands/index.test.js",
+      "sha256": "33accf1599ce4e769170f2e3f52d0c7ca604c6e425e3991c5163347fac3deda4",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 10,
+          "message": "'existsSync' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/commands/install.test.js",
+      "sha256": "2eb13232d10f4f1c7fafc1cacd3b5dc500a9d9b5fe4cbd4b3d6c269a5dc9edbe",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 21,
+          "message": "'readFileSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 43,
+          "message": "'existsSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 55,
+          "message": "'writeFileSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 18,
+          "column": 11,
+          "message": "'log' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/commands/plugins.test.js",
+      "sha256": "86d9a625db90223cd85d30ef01ef4c8cfd9bfd2a45c46f63354c8f43f60f3d40",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 111,
+          "column": 11,
+          "message": "'sp' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/commands/run-verdict.test.js",
+      "sha256": "9bc1dad9ac3f6db5e09783aebdf5709314518705b61357e1671401273c104bb4",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 44,
+          "message": "'afterEach' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 55,
+          "message": "'vi' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 12,
+          "column": 9,
+          "message": "'exitCodes' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/eval/false-pass-fixtures.test.js",
+      "sha256": "a1d0af0990f56c0a9d9e4643465092cd60928ba281ce1633e25ea881d0a0530a",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 44,
+          "message": "'existsSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 7,
+          "column": 58,
+          "message": "'generateRequirementsFile' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 10,
+          "column": 24,
+          "message": "'validateReceiptFile' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/integration/hook-fallback.test.js",
+      "sha256": "745f561782bf9326303bc9ee1c8ab596845407e9bf62c558b8521513ea1e2142",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 64,
+          "column": 9,
+          "message": "'calls' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/skills/workflow-scripts.test.js",
+      "sha256": "205b1a19f4b05d1a7c0ea7f16297071ed018dec39ef79856fd5c320559b25023",
+      "diagnostics": [
+        {
+          "rule": "no-useless-assignment",
+          "severity": 2,
+          "line": 1113,
+          "column": 9,
+          "message": "The value assigned to 'output' is not used in subsequent statements."
+        },
+        {
+          "rule": "no-useless-assignment",
+          "severity": 2,
+          "line": 1189,
+          "column": 9,
+          "message": "The value assigned to 'output' is not used in subsequent statements."
+        },
+        {
+          "rule": "no-useless-assignment",
+          "severity": 2,
+          "line": 1246,
+          "column": 9,
+          "message": "The value assigned to 'output' is not used in subsequent statements."
+        },
+        {
+          "rule": "no-useless-assignment",
+          "severity": 2,
+          "line": 1303,
+          "column": 9,
+          "message": "The value assigned to 'output' is not used in subsequent statements."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/artifact-checker.test.js",
+      "sha256": "7cdcf6820a7bdb1698eb998d7cb91a16fe14e325536ec4b048b7dc2e44737c21",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 32,
+          "message": "'beforeEach' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/artifact-validator.test.js",
+      "sha256": "5d3dd818abde4ef64550939da17915b6385b1ca90b8f9af3eee65a827efd0bad",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 23,
+          "message": "'existsSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 35,
+          "message": "'mkdirSync' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/intent-execution.test.js",
+      "sha256": "b97e34a5acb4ceab83824907c07b48623f9ece7ee88cc881b940e7c4b248c558",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 233,
+          "column": 13,
+          "message": "'packet_sha256' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/lock.test.js",
+      "sha256": "8487902b0a5a04d792714acf5671e346b58f9acb1ec62a06d3c540973cda6ebf",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 50,
+          "message": "'readFileSync' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/mcp-server.test.js",
+      "sha256": "353959fb59512ce1d9156974eb50ad78428cdb70052c91547e623abf87988c7a",
+      "diagnostics": [
+        {
+          "rule": "no-empty",
+          "severity": 2,
+          "line": 40,
+          "column": 35,
+          "message": "Empty block statement."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/mcp-tools.test.js",
+      "sha256": "a48aa34f78e40ea45f7397ca6a4af27b3d3d5aac195faa9f34fb3bca4a6f31fc",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 1,
+          "column": 32,
+          "message": "'beforeEach' is defined but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/pipeline-engine.test.js",
+      "sha256": "03aaacc74a8d95ac0f7aefd25463fc3f24d48f9560e024e7339f23c23d8f752b",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 358,
+          "column": 11,
+          "message": "'state' is assigned a value but never used."
+        }
+      ]
+    },
+    {
+      "file": "tests/unit/task-lock.test.js",
+      "sha256": "cca76161896e3e4bb1f3974469eaa2d8b5220489ff943f43bf433c302fc88ad4",
+      "diagnostics": [
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 61,
+          "message": "'readFileSync' is defined but never used."
+        },
+        {
+          "rule": "no-unused-vars",
+          "severity": 2,
+          "line": 2,
+          "column": 75,
+          "message": "'rmSync' is defined but never used."
+        }
+      ]
+    }
+  ]
+}

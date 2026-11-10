@@ -88,6 +88,9 @@ export function initProject(options = {}) {
   writeRendered(templateDir, 'memory.md', join(cwd, '.loom', 'memory', 'MEMORY.md'), variables, result, force);
   writeFile(join(cwd, '.loom', 'memory', 'store.json'), renderMemoryStore(variables), result, force);
   writeRendered(templateDir, 'workflow.yaml', join(cwd, '.loom', 'workflow.yaml'), variables, result, force);
+  const guideTemplates = existsSync(join(templateDir, 'agent-workflow.md'))
+    ? templateDir : resolveTemplateDir();
+  writeRendered(guideTemplates, 'agent-workflow.md', join(cwd, '.loom', 'contexts', 'agent-workflow.md'), variables, result, force);
 
   // dev 角色：工程上下文（宪章 / subagent 上下文）+ 图后端配置
   if (roles.has('dev')) {

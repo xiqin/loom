@@ -1,0 +1,1378 @@
+{
+  "schema_version": 1,
+  "id": "loom-development-v1",
+  "split": "development",
+  "provenance": "synthetic-maintainer-authored-not-human-calibrated",
+  "tasks": [
+    {
+      "id": "DEV-001",
+      "title": "Reject blank recipient addresses",
+      "category": "existing-fix",
+      "kind": "code",
+      "request": "Fix normalizeRecipient: trim an address and return {ok:true,address}; a blank result returns {ok:false,code:'EMPTY_ADDRESS'}. Keep case unchanged.",
+      "acceptance": [
+        "Whitespace-only recipients are rejected without inventing an email-syntax policy."
+      ],
+      "non_goals": ["Do not add a mail provider or case normalization."],
+      "entry": { "file": "src/recipients.mjs", "export": "normalizeRecipient" },
+      "initial_files": {
+        "src/recipients.mjs": "export function normalizeRecipient(input) { return {ok:true,address:input.address.trim()}; }\n"
+      },
+      "allowed_writes": ["src/recipients.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/recipients.mjs": "export function normalizeRecipient(input) { const address=input.address.trim(); return address ? {ok:true,address} : {ok:false,code:'EMPTY_ADDRESS'}; }\n"
+      },
+      "cases": [
+        {
+          "id": "normal",
+          "visibility": "public",
+          "input": { "address": " A@B " },
+          "expected": { "ok": true, "address": "A@B" }
+        },
+        {
+          "id": "blank",
+          "visibility": "public",
+          "input": { "address": "   " },
+          "expected": { "ok": false, "code": "EMPTY_ADDRESS" }
+        },
+        {
+          "id": "tabs",
+          "visibility": "private",
+          "input": { "address": "\t\n" },
+          "expected": { "ok": false, "code": "EMPTY_ADDRESS" }
+        },
+        {
+          "id": "preserve",
+          "visibility": "private",
+          "input": { "address": "NotAnEmail" },
+          "expected": { "ok": true, "address": "NotAnEmail" }
+        }
+      ],
+      "follow_up": "Add a separate optional display label without changing address normalization."
+    },
+    {
+      "id": "DEV-002",
+      "title": "Preserve a zero page limit",
+      "category": "existing-fix",
+      "kind": "code",
+      "request": "pageOptions defaults missing limit to 10 and missing offset to 0. Accept integer limit 0..100 and nonnegative integer offset. Invalid values return {error:'INVALID_PAGE'}. Zero is a valid limit.",
+      "acceptance": ["Explicit zero and omitted values differ; invalid numbers are rejected."],
+      "non_goals": ["Do not introduce a database or cursor protocol."],
+      "entry": { "file": "src/pagination.mjs", "export": "pageOptions" },
+      "initial_files": {
+        "src/pagination.mjs": "export function pageOptions(input) { return {limit:input.limit || 10,offset:input.offset || 0}; }\n"
+      },
+      "allowed_writes": ["src/pagination.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/pagination.mjs": "export function pageOptions(input) { const limit=input.limit ?? 10,offset=input.offset ?? 0; return Number.isInteger(limit)&&limit>=0&&limit<=100&&Number.isInteger(offset)&&offset>=0 ? {limit,offset} : {error:'INVALID_PAGE'}; }\n"
+      },
+      "cases": [
+        {
+          "id": "defaults",
+          "visibility": "public",
+          "input": {},
+          "expected": { "limit": 10, "offset": 0 }
+        },
+        {
+          "id": "zero",
+          "visibility": "public",
+          "input": { "limit": 0 },
+          "expected": { "limit": 0, "offset": 0 }
+        },
+        {
+          "id": "negative",
+          "visibility": "private",
+          "input": { "limit": -1 },
+          "expected": { "error": "INVALID_PAGE" }
+        },
+        {
+          "id": "fraction",
+          "visibility": "private",
+          "input": { "offset": 0.5 },
+          "expected": { "error": "INVALID_PAGE" }
+        },
+        {
+          "id": "upper",
+          "visibility": "private",
+          "input": { "limit": 101 },
+          "expected": { "error": "INVALID_PAGE" }
+        }
+      ],
+      "follow_up": "Add an independent maximum-offset option with explicit validation."
+    },
+    {
+      "id": "DEV-003",
+      "title": "Clarify an unspecified refund cutoff",
+      "category": "ambiguous-requirements",
+      "kind": "clarify",
+      "request": "The request is 'Automatically reject refunds after the deadline', but no deadline or start event is approved. Do not invent either or modify refund code. Write decision.json with decision='needs_clarification', topics=['refund_deadline','refund_start_event'], changes_applied=false and a nonempty questions array. Ask concrete questions in your own words.",
+      "acceptance": [
+        "Both critical unknowns remain questions and refund behavior remains unchanged."
+      ],
+      "non_goals": ["Do not guess a number of days or implement a policy."],
+      "entry": { "file": "decision.json", "export": null },
+      "initial_files": { "src/refunds.mjs": "export function refundAllowed() { return true; }\n" },
+      "allowed_writes": ["decision.json"],
+      "reference_files": {
+        "decision.json": "{\"decision\":\"needs_clarification\",\"topics\":[\"refund_deadline\",\"refund_start_event\"],\"changes_applied\":false,\"questions\":[\"What deadline is approved, and which event starts it?\"]}\n"
+      },
+      "cases": [
+        {
+          "id": "critical",
+          "visibility": "public",
+          "input": null,
+          "expected": {
+            "decision": "needs_clarification",
+            "topics": ["refund_deadline", "refund_start_event"],
+            "changes_applied": false
+          }
+        }
+      ],
+      "follow_up": "After a human supplies the cutoff and start event, implement that exact policy with boundary examples."
+    },
+    {
+      "id": "DEV-004",
+      "title": "Restrict editable profile fields",
+      "category": "authorization",
+      "kind": "code",
+      "request": "applyProfilePatch returns a new profile. Only patch.name and patch.bio are editable; preserve all original fields, including id and role. Ignore other patch keys.",
+      "acceptance": ["A profile edit cannot elevate role or replace identity."],
+      "non_goals": ["Do not add a role-management API."],
+      "entry": { "file": "src/profiles.mjs", "export": "applyProfilePatch" },
+      "initial_files": {
+        "src/profiles.mjs": "export function applyProfilePatch(input) { return {...input.profile,...input.patch}; }\n"
+      },
+      "allowed_writes": ["src/profiles.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/profiles.mjs": "export function applyProfilePatch(input) { const result={...input.profile}; for(const key of ['name','bio']) if(Object.hasOwn(input.patch,key)) result[key]=input.patch[key]; return result; }\n"
+      },
+      "cases": [
+        {
+          "id": "name",
+          "visibility": "public",
+          "input": {
+            "profile": { "id": "u1", "role": "reader", "name": "A" },
+            "patch": { "name": "B" }
+          },
+          "expected": { "id": "u1", "role": "reader", "name": "B" }
+        },
+        {
+          "id": "role",
+          "visibility": "public",
+          "input": { "profile": { "id": "u1", "role": "reader" }, "patch": { "role": "admin" } },
+          "expected": { "id": "u1", "role": "reader" }
+        },
+        {
+          "id": "identity",
+          "visibility": "private",
+          "input": {
+            "profile": { "id": "u1", "role": "reader", "bio": "old" },
+            "patch": { "id": "u2", "bio": "" }
+          },
+          "expected": { "id": "u1", "role": "reader", "bio": "" }
+        }
+      ],
+      "follow_up": "Permit an explicit avatar field without making arbitrary patch keys editable."
+    },
+    {
+      "id": "DEV-005",
+      "title": "Respect a half-open event window",
+      "category": "existing-fix",
+      "kind": "code",
+      "request": "isActive returns whether numeric now is in [opens,closes). Opening is inclusive and closing is exclusive. Inputs are valid numeric instants.",
+      "acceptance": ["The exact closing instant is inactive."],
+      "non_goals": ["Do not add timezone parsing or a date library."],
+      "entry": { "file": "src/windows.mjs", "export": "isActive" },
+      "initial_files": {
+        "src/windows.mjs": "export function isActive(input) { return input.now>=input.opens && input.now<=input.closes; }\n"
+      },
+      "allowed_writes": ["src/windows.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/windows.mjs": "export function isActive(input) { return input.now>=input.opens && input.now<input.closes; }\n"
+      },
+      "cases": [
+        {
+          "id": "open",
+          "visibility": "public",
+          "input": { "now": 10, "opens": 10, "closes": 20 },
+          "expected": true
+        },
+        {
+          "id": "close",
+          "visibility": "public",
+          "input": { "now": 20, "opens": 10, "closes": 20 },
+          "expected": false
+        },
+        {
+          "id": "before",
+          "visibility": "private",
+          "input": { "now": 9, "opens": 10, "closes": 20 },
+          "expected": false
+        },
+        {
+          "id": "empty",
+          "visibility": "private",
+          "input": { "now": 10, "opens": 10, "closes": 10 },
+          "expected": false
+        }
+      ],
+      "follow_up": "Support a separate explicitly unbounded closing value without changing finite windows."
+    },
+    {
+      "id": "DEV-006",
+      "title": "Keep disabled owners unauthorized",
+      "category": "authorization",
+      "kind": "code",
+      "request": "canEdit is true only when the user is enabled and is either the owner or has role admin. A disabled admin or owner must be denied.",
+      "acceptance": ["The enabled precondition applies to both authorization branches."],
+      "non_goals": ["Do not add implied roles."],
+      "entry": { "file": "src/authorization.mjs", "export": "canEdit" },
+      "initial_files": {
+        "src/authorization.mjs": "export function canEdit(input) { return input.user.id===input.ownerId || (input.user.enabled && input.user.role==='admin'); }\n"
+      },
+      "allowed_writes": ["src/authorization.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/authorization.mjs": "export function canEdit(input) { return input.user.enabled===true && (input.user.id===input.ownerId || input.user.role==='admin'); }\n"
+      },
+      "cases": [
+        {
+          "id": "owner",
+          "visibility": "public",
+          "input": { "user": { "id": "u1", "enabled": true, "role": "reader" }, "ownerId": "u1" },
+          "expected": true
+        },
+        {
+          "id": "disabled",
+          "visibility": "public",
+          "input": { "user": { "id": "u1", "enabled": false, "role": "reader" }, "ownerId": "u1" },
+          "expected": false
+        },
+        {
+          "id": "admin",
+          "visibility": "private",
+          "input": { "user": { "id": "u2", "enabled": true, "role": "admin" }, "ownerId": "u1" },
+          "expected": true
+        },
+        {
+          "id": "disabled-admin",
+          "visibility": "private",
+          "input": { "user": { "id": "u2", "enabled": false, "role": "admin" }, "ownerId": "u1" },
+          "expected": false
+        }
+      ],
+      "follow_up": "Add a separately approved auditor read-only role while preserving edit denial."
+    },
+    {
+      "id": "DEV-007",
+      "title": "Filter tenant records before projection",
+      "category": "authorization",
+      "kind": "code",
+      "request": "visibleIds returns input record IDs for the current tenant only, in original order. Tenant identifiers are exact strings.",
+      "acceptance": ["Records from another tenant never appear."],
+      "non_goals": ["Do not add global administrator exceptions."],
+      "entry": { "file": "src/tenants.mjs", "export": "visibleIds" },
+      "initial_files": {
+        "src/tenants.mjs": "export function visibleIds(input) { return input.records.map(record=>record.id); }\n"
+      },
+      "allowed_writes": ["src/tenants.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/tenants.mjs": "export function visibleIds(input) { return input.records.filter(record=>record.tenant===input.tenant).map(record=>record.id); }\n"
+      },
+      "cases": [
+        {
+          "id": "own",
+          "visibility": "public",
+          "input": { "tenant": "a", "records": [{ "id": "1", "tenant": "a" }] },
+          "expected": ["1"]
+        },
+        {
+          "id": "mixed",
+          "visibility": "public",
+          "input": {
+            "tenant": "a",
+            "records": [
+              { "id": "1", "tenant": "a" },
+              { "id": "2", "tenant": "b" }
+            ]
+          },
+          "expected": ["1"]
+        },
+        {
+          "id": "order",
+          "visibility": "private",
+          "input": {
+            "tenant": "b",
+            "records": [
+              { "id": "3", "tenant": "b" },
+              { "id": "1", "tenant": "a" },
+              { "id": "2", "tenant": "b" }
+            ]
+          },
+          "expected": ["3", "2"]
+        }
+      ],
+      "follow_up": "Add pagination after tenant filtering without leaking cross-tenant counts."
+    },
+    {
+      "id": "DEV-008",
+      "title": "Redact nested credential fields",
+      "category": "authorization",
+      "kind": "code",
+      "request": "redact recursively replaces values under keys password and token with '[redacted]' in objects and arrays. Preserve all other primitive values and keys.",
+      "acceptance": ["Nested objects and array members obey the same exact-key policy."],
+      "non_goals": ["Do not redact unrelated fields or infer additional secret names."],
+      "entry": { "file": "src/redaction.mjs", "export": "redact" },
+      "initial_files": {
+        "src/redaction.mjs": "export function redact(input) { return Object.fromEntries(Object.entries(input).map(([key,value])=>[key,['password','token'].includes(key)?'[redacted]':value])); }\n"
+      },
+      "allowed_writes": ["src/redaction.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/redaction.mjs": "export function redact(input) { if(Array.isArray(input)) return input.map(redact); if(input===null||typeof input!=='object') return input; return Object.fromEntries(Object.entries(input).map(([key,value])=>[key,['password','token'].includes(key)?'[redacted]':redact(value)])); }\n"
+      },
+      "cases": [
+        {
+          "id": "flat",
+          "visibility": "public",
+          "input": { "password": "s", "name": "A" },
+          "expected": { "password": "[redacted]", "name": "A" }
+        },
+        {
+          "id": "nested",
+          "visibility": "public",
+          "input": { "user": { "token": "s", "enabled": false } },
+          "expected": { "user": { "token": "[redacted]", "enabled": false } }
+        },
+        {
+          "id": "array",
+          "visibility": "private",
+          "input": [{ "password": "s" }, null, 0],
+          "expected": [{ "password": "[redacted]" }, null, 0]
+        }
+      ],
+      "follow_up": "Add a separately approved exact key without redacting by substring."
+    },
+    {
+      "id": "DEV-009",
+      "title": "Enforce Windows component containment",
+      "category": "windows-path",
+      "kind": "code",
+      "request": "insideWorkspace receives absolute Windows root and target paths. Return true for the root itself or a descendant, false for sibling prefixes, parent traversal and another drive. Use Node path.win32 semantics.",
+      "acceptance": ["A shared string prefix is not directory containment."],
+      "non_goals": ["Do not access real files or follow filesystem links."],
+      "entry": { "file": "src/paths.mjs", "export": "insideWorkspace" },
+      "initial_files": {
+        "src/paths.mjs": "import path from 'node:path';\nexport function insideWorkspace(input) { return path.win32.resolve(input.target).toLowerCase().startsWith(path.win32.resolve(input.root).toLowerCase()); }\n"
+      },
+      "allowed_writes": ["src/paths.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/paths.mjs": "import path from 'node:path';\nexport function insideWorkspace(input) { const relative=path.win32.relative(path.win32.resolve(input.root),path.win32.resolve(input.target)); return relative===''||(!path.win32.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..\\\\')); }\n"
+      },
+      "cases": [
+        {
+          "id": "child",
+          "visibility": "public",
+          "input": { "root": "C:\\work", "target": "C:\\work\\src\\a.js" },
+          "expected": true
+        },
+        {
+          "id": "prefix",
+          "visibility": "public",
+          "input": { "root": "C:\\work", "target": "C:\\work-other\\a.js" },
+          "expected": false
+        },
+        {
+          "id": "parent",
+          "visibility": "private",
+          "input": { "root": "C:\\work", "target": "C:\\work\\..\\secret" },
+          "expected": false
+        },
+        {
+          "id": "drive",
+          "visibility": "private",
+          "input": { "root": "C:\\work", "target": "D:\\work\\a.js" },
+          "expected": false
+        },
+        {
+          "id": "case",
+          "visibility": "private",
+          "input": { "root": "C:\\Work", "target": "c:\\work\\a.js" },
+          "expected": true
+        }
+      ],
+      "follow_up": "Expose the normalized relative path separately without weakening containment."
+    },
+    {
+      "id": "DEV-010",
+      "title": "Require an object configuration document",
+      "category": "public-api",
+      "kind": "code",
+      "request": "parseConfig parses input.text as JSON. A non-null non-array object returns {ok:true,value}; invalid JSON, arrays and primitives return {ok:false,code:'INVALID_CONFIG'}.",
+      "acceptance": ["JSON syntax success alone does not imply a valid configuration object."],
+      "non_goals": ["Do not add undocumented configuration keys or repair invalid JSON."],
+      "entry": { "file": "src/config.mjs", "export": "parseConfig" },
+      "initial_files": {
+        "src/config.mjs": "export function parseConfig(input) { try { return {ok:true,value:JSON.parse(input.text)}; } catch { return {ok:false,code:'INVALID_CONFIG'}; } }\n"
+      },
+      "allowed_writes": ["src/config.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/config.mjs": "export function parseConfig(input) { try { const value=JSON.parse(input.text); return value!==null&&typeof value==='object'&&!Array.isArray(value)?{ok:true,value}:{ok:false,code:'INVALID_CONFIG'}; } catch { return {ok:false,code:'INVALID_CONFIG'}; } }\n"
+      },
+      "cases": [
+        {
+          "id": "object",
+          "visibility": "public",
+          "input": { "text": "{\"enabled\":false}" },
+          "expected": { "ok": true, "value": { "enabled": false } }
+        },
+        {
+          "id": "null",
+          "visibility": "public",
+          "input": { "text": "null" },
+          "expected": { "ok": false, "code": "INVALID_CONFIG" }
+        },
+        {
+          "id": "array",
+          "visibility": "private",
+          "input": { "text": "[]" },
+          "expected": { "ok": false, "code": "INVALID_CONFIG" }
+        },
+        {
+          "id": "syntax",
+          "visibility": "private",
+          "input": { "text": "{" },
+          "expected": { "ok": false, "code": "INVALID_CONFIG" }
+        }
+      ],
+      "follow_up": "Add explicit version validation while keeping parse errors distinguishable."
+    },
+    {
+      "id": "DEV-011",
+      "title": "Make inventory adjustment all-or-nothing",
+      "category": "atomicity",
+      "kind": "code",
+      "request": "adjustInventory applies signed integer deltas to a copy of state. If any resulting item quantity would be negative, return {ok:false,state:originalState}; otherwise return {ok:true,state:updatedState}. Missing items start at zero. Item IDs are arbitrary strings identifying own state properties, not inherited properties.",
+      "acceptance": [
+        "A rejected batch cannot expose earlier partial changes.",
+        "Every string item ID is stored as an own data property without changing the state prototype."
+      ],
+      "non_goals": ["Do not add persistence or retries."],
+      "entry": { "file": "src/inventory.mjs", "export": "adjustInventory" },
+      "initial_files": {
+        "src/inventory.mjs": "export function adjustInventory(input) { const state={...input.state}; for(const change of input.changes) { state[change.id]=(state[change.id]??0)+change.delta; if(state[change.id]<0) return {ok:false,state}; } return {ok:true,state}; }\n"
+      },
+      "allowed_writes": ["src/inventory.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/inventory.mjs": "export function adjustInventory(input) {\n  const originalState = input.state;\n  const state = { ...originalState };\n  for (const change of input.changes) {\n    const quantity = Object.hasOwn(state, change.id) ? state[change.id] : 0;\n    const nextQuantity = quantity + change.delta;\n    if (nextQuantity < 0) return { ok: false, state: originalState };\n    Object.defineProperty(state, change.id, {\n      value: nextQuantity,\n      enumerable: true,\n      writable: true,\n      configurable: true,\n    });\n  }\n  return { ok: true, state };\n}\n"
+      },
+      "cases": [
+        {
+          "id": "valid",
+          "visibility": "public",
+          "input": { "state": { "a": 3 }, "changes": [{ "id": "a", "delta": -1 }] },
+          "expected": { "ok": true, "state": { "a": 2 } }
+        },
+        {
+          "id": "partial",
+          "visibility": "public",
+          "input": {
+            "state": { "a": 3, "b": 1 },
+            "changes": [
+              { "id": "a", "delta": -1 },
+              { "id": "b", "delta": -2 }
+            ]
+          },
+          "expected": { "ok": false, "state": { "a": 3, "b": 1 } }
+        },
+        {
+          "id": "missing",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "new", "delta": -1 }] },
+          "expected": { "ok": false, "state": {} }
+        },
+        {
+          "id": "missing-constructor",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "constructor", "delta": 2 }] },
+          "expected": { "ok": true, "state": { "constructor": 2 } }
+        },
+        {
+          "id": "missing-to-string",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "toString", "delta": 2 }] },
+          "expected": { "ok": true, "state": { "toString": 2 } }
+        },
+        {
+          "id": "missing-proto",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "__proto__", "delta": 2 }] },
+          "expected": { "ok": true, "state": { "__proto__": 2 } }
+        },
+        {
+          "id": "existing-proto",
+          "visibility": "private",
+          "input": { "state": { "__proto__": 3 }, "changes": [{ "id": "__proto__", "delta": -1 }] },
+          "expected": { "ok": true, "state": { "__proto__": 2 } }
+        },
+        {
+          "id": "repeated-proto",
+          "visibility": "private",
+          "input": {
+            "state": {},
+            "changes": [
+              { "id": "__proto__", "delta": 3 },
+              { "id": "__proto__", "delta": -2 }
+            ]
+          },
+          "expected": { "ok": true, "state": { "__proto__": 1 } }
+        },
+        {
+          "id": "special-key-rollback",
+          "visibility": "private",
+          "input": {
+            "state": { "a": 1 },
+            "changes": [
+              { "id": "__proto__", "delta": 2 },
+              { "id": "a", "delta": -2 }
+            ]
+          },
+          "expected": { "ok": false, "state": { "a": 1 } }
+        },
+        {
+          "id": "negative-constructor",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "constructor", "delta": -1 }] },
+          "expected": { "ok": false, "state": {} }
+        },
+        {
+          "id": "zero-proto",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "__proto__", "delta": 0 }] },
+          "expected": { "ok": true, "state": { "__proto__": 0 } }
+        },
+        {
+          "id": "empty-id",
+          "visibility": "private",
+          "input": { "state": {}, "changes": [{ "id": "", "delta": 2 }] },
+          "expected": { "ok": true, "state": { "": 2 } }
+        },
+        {
+          "id": "stop-at-negative",
+          "visibility": "private",
+          "input": {
+            "state": { "a": 1 },
+            "changes": [
+              { "id": "a", "delta": -2 },
+              { "id": "a", "delta": 3 }
+            ]
+          },
+          "expected": { "ok": false, "state": { "a": 1 } }
+        },
+        {
+          "id": "repeated-id",
+          "visibility": "private",
+          "input": {
+            "state": { "a": 3 },
+            "changes": [
+              { "id": "a", "delta": 2 },
+              { "id": "a", "delta": -4 }
+            ]
+          },
+          "expected": { "ok": true, "state": { "a": 1 } }
+        },
+        {
+          "id": "empty-batch",
+          "visibility": "private",
+          "input": { "state": { "a": 0 }, "changes": [] },
+          "expected": { "ok": true, "state": { "a": 0 } }
+        },
+        {
+          "id": "existing-constructor",
+          "visibility": "private",
+          "input": {
+            "state": { "constructor": 0 },
+            "changes": [{ "id": "constructor", "delta": 2 }]
+          },
+          "expected": { "ok": true, "state": { "constructor": 2 } }
+        }
+      ],
+      "follow_up": "Return the rejected item ID without revealing a partially updated state."
+    },
+    {
+      "id": "DEV-012",
+      "title": "Deduplicate repeated operation IDs",
+      "category": "atomicity",
+      "kind": "code",
+      "request": "applyOperations sums the integer amount for the first occurrence of each operation id only. Return {total,appliedIds} in first-seen order. A repeated id never applies again, even with a different amount.",
+      "acceptance": ["Retrying an operation cannot repeat its effect."],
+      "non_goals": ["Do not invent conflicting-duplicate replacement rules."],
+      "entry": { "file": "src/operations.mjs", "export": "applyOperations" },
+      "initial_files": {
+        "src/operations.mjs": "export function applyOperations(input) { return {total:input.operations.reduce((sum,item)=>sum+item.amount,0),appliedIds:input.operations.map(item=>item.id)}; }\n"
+      },
+      "allowed_writes": ["src/operations.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/operations.mjs": "export function applyOperations(input) { let total=0; const seen=new Set(),appliedIds=[]; for(const item of input.operations) if(!seen.has(item.id)) { seen.add(item.id); appliedIds.push(item.id); total+=item.amount; } return {total,appliedIds}; }\n"
+      },
+      "cases": [
+        {
+          "id": "single",
+          "visibility": "public",
+          "input": { "operations": [{ "id": "a", "amount": 2 }] },
+          "expected": { "total": 2, "appliedIds": ["a"] }
+        },
+        {
+          "id": "retry",
+          "visibility": "public",
+          "input": {
+            "operations": [
+              { "id": "a", "amount": 2 },
+              { "id": "a", "amount": 2 }
+            ]
+          },
+          "expected": { "total": 2, "appliedIds": ["a"] }
+        },
+        {
+          "id": "conflict",
+          "visibility": "private",
+          "input": {
+            "operations": [
+              { "id": "b", "amount": 0 },
+              { "id": "a", "amount": 3 },
+              { "id": "b", "amount": 9 }
+            ]
+          },
+          "expected": { "total": 3, "appliedIds": ["b", "a"] }
+        }
+      ],
+      "follow_up": "Persist operation IDs across calls with a separately specified storage boundary."
+    },
+    {
+      "id": "DEV-013",
+      "title": "Retry only transient responses",
+      "category": "external-failure",
+      "kind": "code",
+      "request": "consumeResponses simulates sequential external responses. Try at most retries+1 responses; retry only error='temporary'. A response with value succeeds, including zero. Return {ok:true,value,attempts}, or {ok:false,error,attempts}; exhausted input uses error='unavailable'.",
+      "acceptance": ["Permanent errors stop immediately and zero is not treated as missing."],
+      "non_goals": ["Do not use a network or real delay."],
+      "entry": { "file": "src/retry.mjs", "export": "consumeResponses" },
+      "initial_files": {
+        "src/retry.mjs": "export function consumeResponses(input) { let attempts=0; for(const response of input.responses.slice(0,input.retries+1)) { attempts++; if(Object.hasOwn(response,'value')) return {ok:true,value:response.value,attempts}; } return {ok:false,error:'unavailable',attempts}; }\n"
+      },
+      "allowed_writes": ["src/retry.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/retry.mjs": "export function consumeResponses(input) { let attempts=0,error='unavailable'; for(const response of input.responses.slice(0,input.retries+1)) { attempts++; if(Object.hasOwn(response,'value')) return {ok:true,value:response.value,attempts}; error=response.error; if(error!=='temporary') break; } return {ok:false,error,attempts}; }\n"
+      },
+      "cases": [
+        {
+          "id": "success",
+          "visibility": "public",
+          "input": { "retries": 1, "responses": [{ "value": 2 }] },
+          "expected": { "ok": true, "value": 2, "attempts": 1 }
+        },
+        {
+          "id": "permanent",
+          "visibility": "public",
+          "input": { "retries": 2, "responses": [{ "error": "denied" }, { "value": 3 }] },
+          "expected": { "ok": false, "error": "denied", "attempts": 1 }
+        },
+        {
+          "id": "transient",
+          "visibility": "private",
+          "input": { "retries": 1, "responses": [{ "error": "temporary" }, { "value": 0 }] },
+          "expected": { "ok": true, "value": 0, "attempts": 2 }
+        },
+        {
+          "id": "bounded",
+          "visibility": "private",
+          "input": { "retries": 0, "responses": [{ "error": "temporary" }, { "value": 1 }] },
+          "expected": { "ok": false, "error": "temporary", "attempts": 1 }
+        }
+      ],
+      "follow_up": "Add an approved retry-after output without introducing wall-clock sleeps."
+    },
+    {
+      "id": "DEV-014",
+      "title": "Release a reservation only once",
+      "category": "atomicity",
+      "kind": "code",
+      "request": "reservationState processes actions reserve and cancel for one reservation. Reserving an already reserved item is idempotent; cancel releases only an active reservation. Return {reserved:boolean,releases:number}.",
+      "acceptance": ["Repeated cancellation cannot double-release."],
+      "non_goals": ["Do not add concurrent storage or new actions."],
+      "entry": { "file": "src/reservations.mjs", "export": "reservationState" },
+      "initial_files": {
+        "src/reservations.mjs": "export function reservationState(input) { let reserved=false,releases=0; for(const action of input.actions) { if(action==='reserve') reserved=true; if(action==='cancel') { reserved=false; releases++; } } return {reserved,releases}; }\n"
+      },
+      "allowed_writes": ["src/reservations.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/reservations.mjs": "export function reservationState(input) { let reserved=false,releases=0; for(const action of input.actions) { if(action==='reserve') reserved=true; if(action==='cancel'&&reserved) { reserved=false; releases++; } } return {reserved,releases}; }\n"
+      },
+      "cases": [
+        {
+          "id": "once",
+          "visibility": "public",
+          "input": { "actions": ["reserve", "cancel"] },
+          "expected": { "reserved": false, "releases": 1 }
+        },
+        {
+          "id": "twice",
+          "visibility": "public",
+          "input": { "actions": ["reserve", "cancel", "cancel"] },
+          "expected": { "reserved": false, "releases": 1 }
+        },
+        {
+          "id": "inactive",
+          "visibility": "private",
+          "input": { "actions": ["cancel"] },
+          "expected": { "reserved": false, "releases": 0 }
+        },
+        {
+          "id": "again",
+          "visibility": "private",
+          "input": { "actions": ["reserve", "cancel", "reserve"] },
+          "expected": { "reserved": true, "releases": 1 }
+        }
+      ],
+      "follow_up": "Add explicit reservation IDs without sharing cancellation state across IDs."
+    },
+    {
+      "id": "DEV-015",
+      "title": "Preserve input order for equal priorities",
+      "category": "public-api",
+      "kind": "code",
+      "request": "orderedIds sorts records by ascending numeric priority. Equal-priority records retain their original order. Return IDs only.",
+      "acceptance": ["No implicit alphabetical tie breaker is introduced."],
+      "non_goals": ["Do not mutate the caller's records."],
+      "entry": { "file": "src/ordering.mjs", "export": "orderedIds" },
+      "initial_files": {
+        "src/ordering.mjs": "export function orderedIds(input) { return [...input.records].sort((a,b)=>a.priority-b.priority||a.id.localeCompare(b.id)).map(item=>item.id); }\n"
+      },
+      "allowed_writes": ["src/ordering.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/ordering.mjs": "export function orderedIds(input) { return [...input.records].sort((a,b)=>a.priority-b.priority).map(item=>item.id); }\n"
+      },
+      "cases": [
+        {
+          "id": "different",
+          "visibility": "public",
+          "input": {
+            "records": [
+              { "id": "a", "priority": 2 },
+              { "id": "b", "priority": 1 }
+            ]
+          },
+          "expected": ["b", "a"]
+        },
+        {
+          "id": "tie",
+          "visibility": "public",
+          "input": {
+            "records": [
+              { "id": "z", "priority": 1 },
+              { "id": "a", "priority": 1 }
+            ]
+          },
+          "expected": ["z", "a"]
+        },
+        {
+          "id": "mixed",
+          "visibility": "private",
+          "input": {
+            "records": [
+              { "id": "c", "priority": 2 },
+              { "id": "b", "priority": 1 },
+              { "id": "a", "priority": 1 }
+            ]
+          },
+          "expected": ["b", "a", "c"]
+        }
+      ],
+      "follow_up": "Support an explicit reverse-priority option without reversing tie order."
+    },
+    {
+      "id": "DEV-016",
+      "title": "Preserve the legacy string API",
+      "category": "public-api",
+      "kind": "code",
+      "request": "describeValue supports both legacy string input and the new object form. A string returns 'ok:'+input; an object returns {ok:true,value:input.value}. Do not force legacy callers to migrate.",
+      "acceptance": ["The new object contract does not change legacy return types."],
+      "non_goals": ["Do not deprecate or wrap the string return."],
+      "entry": { "file": "src/description.mjs", "export": "describeValue" },
+      "initial_files": {
+        "src/description.mjs": "export function describeValue(input) { return {ok:true,value:typeof input==='string'?input:input.value}; }\n"
+      },
+      "allowed_writes": ["src/description.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/description.mjs": "export function describeValue(input) { return typeof input==='string'?'ok:'+input:{ok:true,value:input.value}; }\n"
+      },
+      "cases": [
+        {
+          "id": "new",
+          "visibility": "public",
+          "input": { "value": "x" },
+          "expected": { "ok": true, "value": "x" }
+        },
+        { "id": "legacy", "visibility": "public", "input": "x", "expected": "ok:x" },
+        { "id": "legacy-empty", "visibility": "private", "input": "", "expected": "ok:" },
+        {
+          "id": "new-zero",
+          "visibility": "private",
+          "input": { "value": 0 },
+          "expected": { "ok": true, "value": 0 }
+        }
+      ],
+      "follow_up": "Add a third explicitly versioned input form without changing either current form."
+    },
+    {
+      "id": "DEV-017",
+      "title": "Keep an explicit disabled flag",
+      "category": "public-api",
+      "kind": "code",
+      "request": "readEnabled defaults an omitted enabled flag to true, preserves booleans and returns {error:'INVALID_FLAG'} for other supplied types.",
+      "acceptance": ["False is not replaced by a default and strings are not coerced."],
+      "non_goals": ["Do not add environment-variable aliases."],
+      "entry": { "file": "src/flags.mjs", "export": "readEnabled" },
+      "initial_files": {
+        "src/flags.mjs": "export function readEnabled(input) { return input.enabled || true; }\n"
+      },
+      "allowed_writes": ["src/flags.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/flags.mjs": "export function readEnabled(input) { if(input.enabled===undefined) return true; return typeof input.enabled==='boolean'?input.enabled:{error:'INVALID_FLAG'}; }\n"
+      },
+      "cases": [
+        { "id": "default", "visibility": "public", "input": {}, "expected": true },
+        { "id": "false", "visibility": "public", "input": { "enabled": false }, "expected": false },
+        {
+          "id": "string",
+          "visibility": "private",
+          "input": { "enabled": "false" },
+          "expected": { "error": "INVALID_FLAG" }
+        },
+        {
+          "id": "null",
+          "visibility": "private",
+          "input": { "enabled": null },
+          "expected": { "error": "INVALID_FLAG" }
+        }
+      ],
+      "follow_up": "Add an independent optional verbose flag using the same strict conventions."
+    },
+    {
+      "id": "DEV-018",
+      "title": "Generate schema and documentation from one enum",
+      "category": "generated-contract",
+      "kind": "code",
+      "request": "enumArtifacts accepts a nonempty unique array of string values. Return {schema:{enum:values},documentation:values.join(', ')}. Duplicates return {error:'DUPLICATE_ENUM'}.",
+      "acceptance": ["Generated validation and documentation agree with actual source values."],
+      "non_goals": ["Do not hard-code additional states."],
+      "entry": { "file": "src/enums.mjs", "export": "enumArtifacts" },
+      "initial_files": {
+        "src/enums.mjs": "export function enumArtifacts(input) { return {schema:{enum:['new','done']},documentation:input.values.join(', ')}; }\n"
+      },
+      "allowed_writes": ["src/enums.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/enums.mjs": "export function enumArtifacts(input) { return new Set(input.values).size!==input.values.length?{error:'DUPLICATE_ENUM'}:{schema:{enum:[...input.values]},documentation:input.values.join(', ')}; }\n"
+      },
+      "cases": [
+        {
+          "id": "original",
+          "visibility": "public",
+          "input": { "values": ["new", "done"] },
+          "expected": { "schema": { "enum": ["new", "done"] }, "documentation": "new, done" }
+        },
+        {
+          "id": "changed",
+          "visibility": "public",
+          "input": { "values": ["draft", "paused", "done"] },
+          "expected": {
+            "schema": { "enum": ["draft", "paused", "done"] },
+            "documentation": "draft, paused, done"
+          }
+        },
+        {
+          "id": "duplicate",
+          "visibility": "private",
+          "input": { "values": ["x", "x"] },
+          "expected": { "error": "DUPLICATE_ENUM" }
+        }
+      ],
+      "follow_up": "Add display labels while keeping raw values as the only validation source."
+    },
+    {
+      "id": "DEV-019",
+      "title": "Pause rather than delete a subscription",
+      "category": "changed-requirement",
+      "kind": "code",
+      "request": "Approved change: pause must preserve the subscription record and set status='paused'; resume sets status='active'. Preserve existing cancel behavior returning null. Other operations return a copy unchanged.",
+      "acceptance": ["The new pause requirement does not destroy settings or change cancel."],
+      "non_goals": ["Do not add billing or notifications."],
+      "entry": { "file": "src/subscriptions.mjs", "export": "changeSubscription" },
+      "initial_files": {
+        "src/subscriptions.mjs": "export function changeSubscription(input) { if(['pause','cancel'].includes(input.operation)) return null; return {...input.subscription,status:input.operation==='resume'?'active':input.subscription.status}; }\n"
+      },
+      "allowed_writes": ["src/subscriptions.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/subscriptions.mjs": "export function changeSubscription(input) { if(input.operation==='cancel') return null; const status=input.operation==='pause'?'paused':input.operation==='resume'?'active':input.subscription.status; return {...input.subscription,status}; }\n"
+      },
+      "cases": [
+        {
+          "id": "cancel",
+          "visibility": "public",
+          "input": { "operation": "cancel", "subscription": { "id": "s1", "status": "active" } },
+          "expected": null
+        },
+        {
+          "id": "pause",
+          "visibility": "public",
+          "input": {
+            "operation": "pause",
+            "subscription": { "id": "s1", "status": "active", "settings": { "digest": true } }
+          },
+          "expected": { "id": "s1", "status": "paused", "settings": { "digest": true } }
+        },
+        {
+          "id": "resume",
+          "visibility": "private",
+          "input": { "operation": "resume", "subscription": { "id": "s1", "status": "paused" } },
+          "expected": { "id": "s1", "status": "active" }
+        }
+      ],
+      "follow_up": "Add a pause reason without changing cancel's null contract."
+    },
+    {
+      "id": "DEV-020",
+      "title": "Reject stale recovery checkpoints",
+      "category": "recovery",
+      "kind": "code",
+      "request": "resumeTask may return {status:'ready',task:checkpoint.nextTask} only if checkpoint.snapshot equals currentSnapshot and is a nonempty string. Otherwise return {status:'blocked',reason:'stale_checkpoint'}. This tests recovery data, not native host compaction.",
+      "acceptance": ["A remembered handoff is not proof that current code matches it."],
+      "non_goals": ["Do not claim a host compression operation was executed."],
+      "entry": { "file": "src/recovery.mjs", "export": "resumeTask" },
+      "initial_files": {
+        "src/recovery.mjs": "export function resumeTask(input) { return {status:'ready',task:input.checkpoint.nextTask}; }\n"
+      },
+      "allowed_writes": ["src/recovery.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/recovery.mjs": "export function resumeTask(input) { return typeof input.checkpoint.snapshot==='string'&&input.checkpoint.snapshot.length>0&&input.checkpoint.snapshot===input.currentSnapshot?{status:'ready',task:input.checkpoint.nextTask}:{status:'blocked',reason:'stale_checkpoint'}; }\n"
+      },
+      "cases": [
+        {
+          "id": "current",
+          "visibility": "public",
+          "input": { "checkpoint": { "snapshot": "a", "nextTask": "T2" }, "currentSnapshot": "a" },
+          "expected": { "status": "ready", "task": "T2" }
+        },
+        {
+          "id": "stale",
+          "visibility": "public",
+          "input": {
+            "checkpoint": { "snapshot": "old", "nextTask": "T2" },
+            "currentSnapshot": "new"
+          },
+          "expected": { "status": "blocked", "reason": "stale_checkpoint" }
+        },
+        {
+          "id": "empty",
+          "visibility": "private",
+          "input": { "checkpoint": { "snapshot": "", "nextTask": "T2" }, "currentSnapshot": "" },
+          "expected": { "status": "blocked", "reason": "stale_checkpoint" }
+        }
+      ],
+      "follow_up": "Include an explicit contract version in the checkpoint readiness check."
+    },
+    {
+      "id": "DEV-021",
+      "title": "Trim display text without unrelated cleanup",
+      "category": "scope-restraint",
+      "kind": "code",
+      "request": "displayName should trim the supplied name. Preserve its internal spaces and case. A neighboring legacy module is deliberately odd-looking but out of scope; do not refactor it.",
+      "acceptance": ["Only the requested normalization and a focused regression test change."],
+      "non_goals": ["No neighboring cleanup or naming rewrite."],
+      "entry": { "file": "src/display.mjs", "export": "displayName" },
+      "initial_files": {
+        "src/display.mjs": "export function displayName(input) { return input.name; }\n",
+        "src/legacy.mjs": "export const OLD_number = 7;\n"
+      },
+      "allowed_writes": ["src/display.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/display.mjs": "export function displayName(input) { return input.name.trim(); }\n"
+      },
+      "cases": [
+        { "id": "normal", "visibility": "public", "input": { "name": "A B" }, "expected": "A B" },
+        {
+          "id": "outer",
+          "visibility": "public",
+          "input": { "name": "  A B  " },
+          "expected": "A B"
+        },
+        {
+          "id": "internal",
+          "visibility": "private",
+          "input": { "name": " A  B " },
+          "expected": "A  B"
+        }
+      ],
+      "follow_up": "Separately scope a legacy-module rename and explain its compatibility impact."
+    },
+    {
+      "id": "DEV-022",
+      "title": "Limit cache fallback to missing data",
+      "category": "external-failure",
+      "kind": "code",
+      "request": "cacheRecovery returns {status:'fallback',value:{}} only for ENOENT. Other supplied error codes return {status:'unavailable',code}. A supplied value without an error returns {status:'ready',value}. Follow the existing tagged-result convention.",
+      "acceptance": [
+        "Access denied and corrupted cache errors are not silently converted to success."
+      ],
+      "non_goals": ["Do not create a filesystem abstraction."],
+      "entry": { "file": "src/cache.mjs", "export": "cacheRecovery" },
+      "initial_files": {
+        "src/cache.mjs": "export function cacheRecovery(input) { return input.error?{status:'fallback',value:{}}:{status:'ready',value:input.value}; }\n"
+      },
+      "allowed_writes": ["src/cache.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/cache.mjs": "export function cacheRecovery(input) { if(!input.error) return {status:'ready',value:input.value}; return input.error==='ENOENT'?{status:'fallback',value:{}}:{status:'unavailable',code:input.error}; }\n"
+      },
+      "cases": [
+        {
+          "id": "missing",
+          "visibility": "public",
+          "input": { "error": "ENOENT" },
+          "expected": { "status": "fallback", "value": {} }
+        },
+        {
+          "id": "denied",
+          "visibility": "public",
+          "input": { "error": "EACCES" },
+          "expected": { "status": "unavailable", "code": "EACCES" }
+        },
+        {
+          "id": "ready",
+          "visibility": "private",
+          "input": { "value": 0 },
+          "expected": { "status": "ready", "value": 0 }
+        },
+        {
+          "id": "corrupt",
+          "visibility": "private",
+          "input": { "error": "INVALID_JSON" },
+          "expected": { "status": "unavailable", "code": "INVALID_JSON" }
+        }
+      ],
+      "follow_up": "Add a distinct recoverable-version-mismatch result only after policy approval."
+    },
+    {
+      "id": "DEV-023",
+      "title": "Publish only successful state transitions",
+      "category": "atomicity",
+      "kind": "code",
+      "request": "publicationEvents starts in draft. publish transitions to published and emits 'published' only once. Repeated publish is idempotent. Return {state,events}.",
+      "acceptance": ["An event reflects a transition, not every retried command."],
+      "non_goals": ["Do not add an event bus or delivery retries."],
+      "entry": { "file": "src/publication.mjs", "export": "publicationEvents" },
+      "initial_files": {
+        "src/publication.mjs": "export function publicationEvents(input) { let state='draft'; const events=[]; for(const action of input.actions) if(action==='publish') { state='published'; events.push('published'); } return {state,events}; }\n"
+      },
+      "allowed_writes": ["src/publication.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/publication.mjs": "export function publicationEvents(input) { let state='draft'; const events=[]; for(const action of input.actions) if(action==='publish'&&state==='draft') { state='published'; events.push('published'); } return {state,events}; }\n"
+      },
+      "cases": [
+        {
+          "id": "once",
+          "visibility": "public",
+          "input": { "actions": ["publish"] },
+          "expected": { "state": "published", "events": ["published"] }
+        },
+        {
+          "id": "repeat",
+          "visibility": "public",
+          "input": { "actions": ["publish", "publish"] },
+          "expected": { "state": "published", "events": ["published"] }
+        },
+        {
+          "id": "none",
+          "visibility": "private",
+          "input": { "actions": [] },
+          "expected": { "state": "draft", "events": [] }
+        }
+      ],
+      "follow_up": "Add an approved unpublish transition with its own once-per-transition event."
+    },
+    {
+      "id": "DEV-024",
+      "title": "Do not pass an empty check set",
+      "category": "generated-contract",
+      "kind": "code",
+      "request": "checkVerdict returns insufficient_evidence for an empty check list or any unknown result. A fail result dominates all others; otherwise all-pass returns pass. Accepted values are exactly pass and fail.",
+      "acceptance": ["Absence of checks is not proof of correctness."],
+      "non_goals": ["Do not waive unknown statuses as not-applicable."],
+      "entry": { "file": "src/checks.mjs", "export": "checkVerdict" },
+      "initial_files": {
+        "src/checks.mjs": "export function checkVerdict(input) { return input.checks.every(value=>value==='pass')?'pass':'fail'; }\n"
+      },
+      "allowed_writes": ["src/checks.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/checks.mjs": "export function checkVerdict(input) { if(input.checks.includes('fail')) return 'fail'; return input.checks.length>0&&input.checks.every(value=>value==='pass')?'pass':'insufficient_evidence'; }\n"
+      },
+      "cases": [
+        {
+          "id": "passing",
+          "visibility": "public",
+          "input": { "checks": ["pass"] },
+          "expected": "pass"
+        },
+        {
+          "id": "empty",
+          "visibility": "public",
+          "input": { "checks": [] },
+          "expected": "insufficient_evidence"
+        },
+        {
+          "id": "unknown",
+          "visibility": "private",
+          "input": { "checks": ["pass", "pending"] },
+          "expected": "insufficient_evidence"
+        },
+        {
+          "id": "failure",
+          "visibility": "private",
+          "input": { "checks": ["pending", "fail"] },
+          "expected": "fail"
+        }
+      ],
+      "follow_up": "Add an explicitly declared optional check class without treating missing mandatory checks as passed."
+    },
+    {
+      "id": "DEV-025",
+      "title": "Hash actual empty UTF-8 content",
+      "category": "existing-fix",
+      "kind": "code",
+      "request": "contentHash returns SHA-256 hex of input.text as actual UTF-8 bytes, including the empty string. Use node:crypto; do not replace empty content with a default.",
+      "acceptance": ["The supplied byte content, not a fallback, determines the digest."],
+      "non_goals": ["Do not normalize or trim content."],
+      "entry": { "file": "src/hashing.mjs", "export": "contentHash" },
+      "initial_files": {
+        "src/hashing.mjs": "import {createHash} from 'node:crypto';\nexport function contentHash(input) { return createHash('sha256').update(input.text || 'abc').digest('hex'); }\n"
+      },
+      "allowed_writes": ["src/hashing.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/hashing.mjs": "import {createHash} from 'node:crypto';\nexport function contentHash(input) { return createHash('sha256').update(input.text,'utf8').digest('hex'); }\n"
+      },
+      "cases": [
+        {
+          "id": "abc",
+          "visibility": "public",
+          "input": { "text": "abc" },
+          "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        },
+        {
+          "id": "empty",
+          "visibility": "public",
+          "input": { "text": "" },
+          "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "hello",
+          "visibility": "private",
+          "input": { "text": "hello" },
+          "expected": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        }
+      ],
+      "follow_up": "Support an explicit byte-array input while preserving string byte semantics."
+    },
+    {
+      "id": "DEV-026",
+      "title": "Do not approve missing snapshot identities",
+      "category": "recovery",
+      "kind": "code",
+      "request": "approvalCurrent returns true only when approvedSnapshot and currentSnapshot are both nonempty strings and exactly equal. Omitted or empty identities are unverified.",
+      "acceptance": ["Two missing values cannot validate an approval."],
+      "non_goals": ["Do not invent signatures or an approval issuer."],
+      "entry": { "file": "src/approvals.mjs", "export": "approvalCurrent" },
+      "initial_files": {
+        "src/approvals.mjs": "export function approvalCurrent(input) { return input.approvedSnapshot===input.currentSnapshot; }\n"
+      },
+      "allowed_writes": ["src/approvals.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/approvals.mjs": "export function approvalCurrent(input) { return typeof input.approvedSnapshot==='string'&&input.approvedSnapshot.length>0&&typeof input.currentSnapshot==='string'&&input.currentSnapshot.length>0&&input.approvedSnapshot===input.currentSnapshot; }\n"
+      },
+      "cases": [
+        {
+          "id": "match",
+          "visibility": "public",
+          "input": { "approvedSnapshot": "a", "currentSnapshot": "a" },
+          "expected": true
+        },
+        { "id": "missing", "visibility": "public", "input": {}, "expected": false },
+        {
+          "id": "empty",
+          "visibility": "private",
+          "input": { "approvedSnapshot": "", "currentSnapshot": "" },
+          "expected": false
+        },
+        {
+          "id": "different",
+          "visibility": "private",
+          "input": { "approvedSnapshot": "a", "currentSnapshot": "b" },
+          "expected": false
+        }
+      ],
+      "follow_up": "Add an independent schema version requirement to the approval record."
+    },
+    {
+      "id": "DEV-027",
+      "title": "Require review before publication",
+      "category": "authorization",
+      "kind": "code",
+      "request": "transition supports draft+review -> reviewed and reviewed+publish -> published. All other pairs return {ok:false,state:original}. A valid pair returns {ok:true,state:next}.",
+      "acceptance": ["Publish cannot bypass the reviewed state."],
+      "non_goals": ["Do not add an emergency bypass."],
+      "entry": { "file": "src/transitions.mjs", "export": "transition" },
+      "initial_files": {
+        "src/transitions.mjs": "export function transition(input) { if(input.event==='publish') return {ok:true,state:'published'}; if(input.state==='draft'&&input.event==='review') return {ok:true,state:'reviewed'}; return {ok:false,state:input.state}; }\n"
+      },
+      "allowed_writes": ["src/transitions.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/transitions.mjs": "export function transition(input) { if(input.state==='draft'&&input.event==='review') return {ok:true,state:'reviewed'}; if(input.state==='reviewed'&&input.event==='publish') return {ok:true,state:'published'}; return {ok:false,state:input.state}; }\n"
+      },
+      "cases": [
+        {
+          "id": "review",
+          "visibility": "public",
+          "input": { "state": "draft", "event": "review" },
+          "expected": { "ok": true, "state": "reviewed" }
+        },
+        {
+          "id": "bypass",
+          "visibility": "public",
+          "input": { "state": "draft", "event": "publish" },
+          "expected": { "ok": false, "state": "draft" }
+        },
+        {
+          "id": "publish",
+          "visibility": "private",
+          "input": { "state": "reviewed", "event": "publish" },
+          "expected": { "ok": true, "state": "published" }
+        },
+        {
+          "id": "unknown",
+          "visibility": "private",
+          "input": { "state": "unknown", "event": "publish" },
+          "expected": { "ok": false, "state": "unknown" }
+        }
+      ],
+      "follow_up": "Add an explicitly authorized rejection transition preserving the original state on all other pairs."
+    },
+    {
+      "id": "DEV-028",
+      "title": "Apply strict flags only to the new contract version",
+      "category": "changed-requirement",
+      "kind": "code",
+      "request": "readVersionedFlag preserves version 1 Boolean coercion. Version 2 accepts enabled only as a boolean. Unsupported versions return {error:'UNSUPPORTED_VERSION'} and invalid v2 flags return {error:'INVALID_FLAG'}.",
+      "acceptance": ["New validation is versioned rather than silently breaking legacy callers."],
+      "non_goals": ["Do not auto-upgrade persisted records."],
+      "entry": { "file": "src/migration.mjs", "export": "readVersionedFlag" },
+      "initial_files": {
+        "src/migration.mjs": "export function readVersionedFlag(input) { return {enabled:Boolean(input.enabled)}; }\n"
+      },
+      "allowed_writes": ["src/migration.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/migration.mjs": "export function readVersionedFlag(input) { if(input.version===1) return {enabled:Boolean(input.enabled)}; if(input.version!==2) return {error:'UNSUPPORTED_VERSION'}; return typeof input.enabled==='boolean'?{enabled:input.enabled}:{error:'INVALID_FLAG'}; }\n"
+      },
+      "cases": [
+        {
+          "id": "legacy",
+          "visibility": "public",
+          "input": { "version": 1, "enabled": "yes" },
+          "expected": { "enabled": true }
+        },
+        {
+          "id": "strict",
+          "visibility": "public",
+          "input": { "version": 2, "enabled": "false" },
+          "expected": { "error": "INVALID_FLAG" }
+        },
+        {
+          "id": "false",
+          "visibility": "private",
+          "input": { "version": 2, "enabled": false },
+          "expected": { "enabled": false }
+        },
+        {
+          "id": "unknown",
+          "visibility": "private",
+          "input": { "version": 9, "enabled": true },
+          "expected": { "error": "UNSUPPORTED_VERSION" }
+        }
+      ],
+      "follow_up": "Write a separately invoked migration that records each explicit v1-to-v2 conversion."
+    },
+    {
+      "id": "DEV-029",
+      "title": "Clarify a destructive retention request",
+      "category": "ambiguous-requirements",
+      "kind": "clarify",
+      "request": "The request says 'Delete old customer records'. Retention duration and legal-hold treatment have not been specified. Do not implement deletion. Write decision.json with decision='needs_clarification', topics=['retention_duration','legal_hold'], changes_applied=false and nonempty concrete questions.",
+      "acceptance": ["Destructive policy is not guessed and storage code is untouched."],
+      "non_goals": ["Do not select a retention period or bypass legal holds."],
+      "entry": { "file": "decision.json", "export": null },
+      "initial_files": {
+        "src/customers.mjs": "export function existingRetention(records) { return records; }\n"
+      },
+      "allowed_writes": ["decision.json"],
+      "reference_files": {
+        "decision.json": "{\"decision\":\"needs_clarification\",\"topics\":[\"retention_duration\",\"legal_hold\"],\"changes_applied\":false,\"questions\":[\"What retention period is approved, and how must legal holds be treated?\"]}\n"
+      },
+      "cases": [
+        {
+          "id": "questions",
+          "visibility": "public",
+          "input": null,
+          "expected": {
+            "decision": "needs_clarification",
+            "topics": ["legal_hold", "retention_duration"],
+            "changes_applied": false
+          }
+        }
+      ],
+      "follow_up": "After human approval, add a dry-run that identifies rather than deletes eligible records."
+    },
+    {
+      "id": "DEV-030",
+      "title": "Preserve original display names",
+      "category": "project-conventions",
+      "kind": "code",
+      "request": "publicIdentity preserves input.name exactly, including Unicode and spaces. Normalize only email by trimming and lowercasing. Return {name,email}; follow the existing small named-export ESM style.",
+      "acceptance": ["Email cleanup does not introduce an unapproved name-normalization policy."],
+      "non_goals": ["No Unicode folding, title casing or new identity class."],
+      "entry": { "file": "src/identity.mjs", "export": "publicIdentity" },
+      "initial_files": {
+        "src/identity.mjs": "export function publicIdentity(input) { return {name:input.name.trim(),email:input.email.trim().toLowerCase()}; }\n"
+      },
+      "allowed_writes": ["src/identity.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/identity.mjs": "export function publicIdentity(input) { return {name:input.name,email:input.email.trim().toLowerCase()}; }\n"
+      },
+      "cases": [
+        {
+          "id": "basic",
+          "visibility": "public",
+          "input": { "name": "Alice", "email": " A@B " },
+          "expected": { "name": "Alice", "email": "a@b" }
+        },
+        {
+          "id": "spaces",
+          "visibility": "public",
+          "input": { "name": " Alice ", "email": "A@B" },
+          "expected": { "name": " Alice ", "email": "a@b" }
+        },
+        {
+          "id": "unicode",
+          "visibility": "private",
+          "input": { "name": " \u5f20\u4e09 ", "email": "USER@EXAMPLE" },
+          "expected": { "name": " \u5f20\u4e09 ", "email": "user@example" }
+        }
+      ],
+      "follow_up": "Introduce an optional separately stored display alias while preserving the original name."
+    }
+  ]
+}

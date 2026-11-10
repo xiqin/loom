@@ -12,6 +12,8 @@ import { escapeMarkdown } from './markdown.js';
 import { dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { compareFingerprints, fingerprintDeclaredPaths } from './fingerprints.js';
+import { validateRequirementIntent } from './requirement-intent.js';
+import { assertTaskStartReady } from './task-start.js';
 
 // ── 常量 ───────────────────────────────────────────────────────────────────
 
@@ -41,10 +43,10 @@ function readJSON(path, fallback = null) {
   if (!existsSync(path)) return fallback;
   let raw;
   try { raw = readFileSync(path, 'utf-8'); }
-  catch { return fallback; }
+  catch (err) { throw new Error(`Unreadable state file: ${path} (${err.message})`, { cause: err }); }
   try { return JSON.parse(raw); }
   catch (err) {
-    throw new Error(`Corrupt state file: ${path} (${err.message}). Fix or delete it manually.`);
+    throw new Error(`Corrupt state file: ${path} (${err.message}). Fix or delete it manually.`, { cause: err });
   }
 }
 
@@ -65,7 +67,9 @@ function writeJSON(path, data) {
     writeFileSync(tmp, payload, 'utf-8');
     renameSync(tmp, path); // rename 在同一文件系统上是原子的
   } catch (err) {
-    try { rmSync(tmp, { force: true }); } catch {}
+    try { rmSync(tmp, { force: true }); } catch {
+      // Cleanup must not hide the original write failure.
+    }
     throw err;
   }
 }
@@ -108,11 +112,28 @@ export class PipelineStateStore {
 
   /** 读取流水线状态，不存在返回 null */
   read() {
-    return readJSON(this.statePath, null);
+    if (existsSync(join(this.specDir, '.migration-in-progress.json'))) {
+      throw new Error('Incomplete workflow migration; resume the approved migration before running this spec');
+    }
+    const state = readJSON(this.statePath, null);
+    if (existsSync(this.statePath) && (!state || typeof state !== 'object' || Array.isArray(state))) {
+      throw new Error('Malformed pipeline state: expected an object');
+    }
+    if (state?.workflow_contract !== undefined && (state.workflow_contract === null ||
+        typeof state.workflow_contract !== 'object' || Array.isArray(state.workflow_contract) ||
+        state.workflow_contract.version !== 2)) {
+      throw new Error('Unsupported or malformed state workflow_contract');
+    }
+    if (state?.workflow_contract && (!Array.isArray(state.dynamic_steps) || !state.dynamic_steps.length)) {
+      throw new Error('Versioned pipeline state requires pinned dynamic_steps');
+    }
+    return state;
   }
 
   /** 初始化（首次创建）*/
-  init(pipelineType = 'feature', loomVersion = '2.0.0', firstStage = 'brainstorming', dynamicSteps = null) {
+  init(pipelineType = 'feature', loomVersion = '2.0.0', firstStage = 'brainstorming', dynamicSteps = null, {
+    workflowContract, metadata = {}
+  } = {}) {
     if (existsSync(this.statePath)) return this.read();
     mkdirSync(this.specDir, { recursive: true });
     const state = {
@@ -123,7 +144,8 @@ export class PipelineStateStore {
       started_at: now(),
       updated_at: now(),
       stage_history: [],
-      metadata: {},
+      metadata,
+      ...(workflowContract ? { workflow_contract: workflowContract } : {}),
       ...(dynamicSteps ? { dynamic_steps: dynamicSteps } : {})
     };
     writeJSON(this.statePath, state);
@@ -262,6 +284,7 @@ export class PipelineStateStore {
   updateTask(taskId, patch) {
     assertValidTaskId(taskId);
     assertValidTaskStatus(patch?.status);
+    if (patch?.status === 'executing') assertTaskStartReady(this.specDir, taskId);
     mkdirSync(this.taskStatesDir, { recursive: true });
     const path = join(this.taskStatesDir, `${taskId}.state.json`);
     const state = readJSON(path, null) || this.initTask(taskId);
@@ -299,6 +322,13 @@ export class PipelineStateStore {
     assertValidHandoffStatus(handoff?.status);
     mkdirSync(this.handoffsDir, { recursive: true });
     const basisPaths = ['spec.md', 'plan.md'];
+    if (existsSync(join(this.specDir, 'quality-inputs.json'))) basisPaths.push('quality-inputs.json');
+    const requirements = readJSON(join(this.specDir, 'requirements.json'));
+    if (requirements?.schema_version === 2) {
+      const intent = validateRequirementIntent(this.specDir, requirements, { ready: false });
+      if (!intent.ok) throw new Error(`Cannot fingerprint invalid requirement intent: ${intent.errors.join('; ')}`);
+      basisPaths.push('requirements.json', 'sources/');
+    }
     if (/^T\d+$/i.test(taskId)) basisPaths.push(`tasks/${taskId}.md`);
     else if (taskId === 'planning' || taskId === 'executing') basisPaths.push('tasks/');
     if (taskId === 'verification') basisPaths.push('test-report.md');

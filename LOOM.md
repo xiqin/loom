@@ -1,5 +1,13 @@
 # loom — Weave Specs into Execution
 
+## 维护本仓库
+
+本仓库无需 `.loom`，不要为开发或检查自动运行 init-project、安装工具或改全局配置。
+先读当前用户指令、可用 AGENTS.md 与[日常开发](docs/daily-development.md)；
+[当前验证状态](docs/verification-status.md)区分机器门禁、原生控制与真实模型证据。
+代理负责实现、测试和证据，关键业务决定与外部操作授权由真实用户确认。
+下文是 Loom 接入目标项目的通用使用说明，不是本仓库的初始化要求。
+
 ## 核心流水线
 
 流水线由 `.loom/workflow.yaml` 集中定义，支持两种模式：
@@ -17,9 +25,9 @@ brainstorming → writing-plans → git-worktree → subagent-dev → verificati
 
 ## 项目规则
 
-- **工程约束**：`.loom/rules/constitution.md`（由 `/loom-init-project` 自动生成，包含架构和目录约束）
+- **目标项目工程约束**：已接入项目的 `.loom/rules/constitution.md`，包含其架构和目录约束。
 
-**所有开发活动必须遵守以上两份文件。**
+目标项目使用其已经批准的配置；缺少配置时不自动创建。本仓库维护遵循上方入口。
 
 ## 快速开始
 
@@ -44,7 +52,7 @@ brainstorming → writing-plans → git-worktree → subagent-dev → verificati
 | loom-writing-plans | `specs/<date+feature>/plan.md` | 分层拆解 task, +模型选择、类型一致性检查 |
 | loom-analyze-artifacts | `specs/<date+feature>/artifact-analysis.json` | planning 后审批前跨产物一致性只读分析 |
 | loom-using-git-worktrees | feature 分支 | 创建隔离分支, +测试基线验证 |
-| loom-subagent-driven-development | 源码 + 测试报告 | Subagent 派发 + 双重审查,独立模板文件、4种状态处理 |
+| loom-subagent-driven-development | 源码 + 测试报告 | 主执行者工作；按收益选择隔离，真实审查/回归与交接证据 |
 | loom-converge | `specs/<date+feature>/convergence-report.json` | executing 后 verification 前对照意图清单，missing/partial 回流 executing |
 | loom-omission-hunter | `specs/<date+feature>/findings/omission-hunter.json` | 只读对抗式审查，负空间检查（应存在但不存在） |
 | loom-verification-before-completion | 验证报告 | 完成前验证, +Spec覆盖、类型一致性、编译测试 |
@@ -56,7 +64,7 @@ brainstorming → writing-plans → git-worktree → subagent-dev → verificati
 | ----------------- | ---------------------------------- |
 | loom-init-project | 项目初始化（扫描 + 生成宪章/记忆/入口） |
 | loom-router | 轻量入口路由（分流到 skill 或 pipeline selector，不写流水线状态） |
-| loom-pipeline-selector | 开发流水线步骤选择（确认后写入 dynamic_steps） |
+| loom-pipeline-selector | 事实评估后确定性选择步骤，明确确认后写入 dynamic_steps |
 | loom-using-loom | loom 框架使用指南（本 skill） |
 
 **通用 Skills：**

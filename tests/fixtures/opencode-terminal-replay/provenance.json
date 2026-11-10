@@ -1,0 +1,15 @@
+{
+  "origin": "installed-cli-with-synthetic-loopback-peer-not-provider-output",
+  "version": "2.1.1",
+  "binary_sha256": "39b9df25675050b1162e30d09326231bde84bf6db9c63605d1a68221bd091517",
+  "capture": "specs/2026-11-04+opencode-terminal-replay/evidence/replay-2/result.json",
+  "capture_eol": "CRLF",
+  "fixture_eol": "LF",
+  "transformations": ["CRLF-to-LF; reconstruct CRLF to verify original stdout SHA-256"],
+  "model_requests": 0,
+  "streams": {
+    "before-wait": "794484579358b97dc34441512d25c5feb9dd6117755d72fb9cf312f595956dc6",
+    "after-wait": "08e8a7d173af82ddd5f937826e8a9403155b896317f5259b260487aeb628686a",
+    "missing-step": "ff7e0229c6f3baab10356cbe922b35a336cd489e5ea8cb04356add328283c229"
+  }
+}

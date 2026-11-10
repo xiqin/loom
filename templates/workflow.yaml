@@ -98,7 +98,7 @@ pipelines:
         gate_verdict: test-report.md
         evidence_required: true
         validators: [task-state-closure, requirement-task-closure]
-        description: "subagent 并行编码执行"
+        description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
 
       - id: converge
         skill: loom-converge
@@ -106,7 +106,7 @@ pipelines:
         requires: [spec.md, requirements.json, plan.md, tasks/, traceability.json, test-report.md]
         outputs: [handoffs/converge.json]
         validators: [convergence-pass]
-        description: "对照意图清单分类覆盖度，missing/partial 回流 executing，内部调用 omission-hunter"
+        description: "引用完整性检查，missing/partial 回流 executing；语义/omission-hunter 审查须另行执行"
 
       - id: verification
         skill: loom-verification-before-completion
@@ -290,7 +290,7 @@ pipelines:
         requires: [spec.md, requirements.json, plan.md, tasks/, traceability.json, test-report.md]
         outputs: [handoffs/converge.json]
         validators: [convergence-pass]
-        description: "对照意图清单分类覆盖度，missing/partial 回流 executing"
+        description: "引用完整性检查，missing/partial 回流 executing；不等于行为语义已验证"
 
       - id: verification
         skill: loom-verification-before-completion
@@ -480,7 +480,7 @@ step_catalog:
     gate_verdict: test-report.md
     evidence_required: true
     validators: [task-state-closure, requirement-task-closure]
-    description: "subagent 并行编码执行"
+    description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
     mandatory: true
 
   converge:
@@ -488,7 +488,7 @@ step_catalog:
     requires: [spec.md, requirements.json, plan.md, tasks/, traceability.json, test-report.md]
     outputs: [handoffs/converge.json]
     validators: [convergence-pass]
-    description: "executing 后 verification 前对照意图清单，missing/partial 回流 executing，内部调用 omission-hunter"
+    description: "executing 后检查引用完整性，missing/partial 回流；语义/omission-hunter 审查须另行执行"
     skip_when: "无 spec/requirements.json 的轻量流程"
     mandatory_for: [structured]
 

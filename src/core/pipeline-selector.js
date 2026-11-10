@@ -9,7 +9,7 @@
 
 import { join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
-import yaml from 'js-yaml';
+import { loadWorkflow, validateStepDefinitions, workflowVersion } from './workflow-contract.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const RISK_KEYWORDS = {
@@ -70,16 +70,7 @@ export class PipelineSelector {
   }
 
   _loadWorkflow() {
-    const wfPath = join(this.projectRoot, '.loom', 'workflow.yaml');
-    if (!existsSync(wfPath)) return null;
-    try {
-      return yaml.load(
-        readFileSync(wfPath, 'utf-8'),
-        { schema: yaml.DEFAULT_SAFE_SCHEMA }
-      );
-    } catch {
-      return null;
-    }
+    return loadWorkflow(this.projectRoot, { requirePipelines: false });
   }
 
   /**
@@ -580,14 +571,25 @@ export class PipelineSelector {
       }
     }
 
-    return ids.map(id => this._stepFromCatalog(id, catalog, {
+    if (workflowVersion(this.workflow) === 2 && ids.some(id => !Object.hasOwn(catalog, id))) {
+      throw new Error('Selected v2 steps must exist in step_catalog');
+    }
+    const steps = ids.map(id => this._stepFromCatalog(id, catalog, {
       governance: signals?.governance || (skipClosure ? 'lightweight' : 'structured'),
       profile: signals?.profile
     }));
+    validateStepDefinitions(steps, 'Selected pipeline', {
+      version: workflowVersion(this.workflow), contract: this.workflow
+    });
+    return steps;
   }
 
   _stepFromCatalog(id, catalog = this.workflow?.step_catalog || {}, { governance = 'structured', profile = governance } = {}) {
     const def = catalog[id] || {};
+    const explicitPolicy = def.runner_required === true || def.required_reviewers !== undefined ||
+      (def.requires_capabilities || []).length > 0 ||
+      def.validators?.some(validator => ['review-receipts-pass', 'diff-within-ownership', 'no-blocking-findings'].includes(validator)) ||
+      this.workflow?.workflow_version === 2;
     const lightweight = governance === 'lightweight';
     const standard = governance === 'standard';
     const hotfix = profile === 'hotfix';
@@ -626,13 +628,17 @@ export class PipelineSelector {
       : def.evidence_required === true;
     return {
       id,
+      ...(def.next !== undefined && this.workflow?.workflow_version === 2 ? { next: def.next } : {}),
       skill: def.skill ?? null,
-      requires,
-      outputs,
-      validators,
+      requires: explicitPolicy ? def.requires || [] : requires,
+      outputs: explicitPolicy ? def.outputs || [] : outputs,
+      validators: explicitPolicy ? def.validators || [] : validators,
       gate: def.gate ?? (id === 'approved' ? 'human-approval' : undefined),
-      gate_verdict: gateVerdict,
-      evidence_required: evidenceRequired,
+      gate_verdict: explicitPolicy ? def.gate_verdict : gateVerdict,
+      evidence_required: explicitPolicy ? def.evidence_required === true : evidenceRequired,
+      ...(def.runner_required !== undefined ? { runner_required: def.runner_required } : {}),
+      ...(def.required_reviewers !== undefined ? { required_reviewers: def.required_reviewers } : {}),
+      ...(def.requires_capabilities !== undefined ? { requires_capabilities: def.requires_capabilities } : {}),
       approval_requires: def.approval_requires || [],
       mandatory: def.mandatory === true,
       mandatory_for: def.mandatory_for || [],

@@ -50,7 +50,8 @@ user-invocable: true
 - 后续 task 使用的类型、方法签名和属性名必须与前序 task 匹配。
 - 每个 spec Requirement ID 必须至少映射到一个 task；task 不得使用 spec 中不存在的 Requirement ID。
 - `requirements.json` 中每个 behavior 必须至少映射到一个 task；task 不得使用 `requirements.json` 中不存在的 `behavior_ids`。
-- **`owns` 集合不得有交集**：两个 task 不能同时 owns 同一文件/目录，否则不能并行执行。
+- **`owns` 集合不得有交集**：跨 task 的写入归属重叠会阻断计划校验，增加依赖或改为串行不能豁免。
+- 下游只读取上游产物时，在 `reads` 声明实际路径，并通过 `depends_on` 保证生产者先完成；有顺序的写读协作不违反计划的独占写入规则。
 
 ## traceability.json 初始账本
 
@@ -90,11 +91,26 @@ planning 阶段必须生成 `specs/<date+feature>/traceability.json`。结构示
 
 工具返回 `ok: false` 时，先修复计划文件，再进入用户确认 gate。
 
-如已安装 loom CLI，追加运行冲突检测（有冲突则必须修改 owns 声明或调整并行策略）：
+如已安装 loom CLI，追加查看调度预览，核对依赖顺序和并行/串行边界：
+
+```bash
+loom tasks --spec-dir specs/<date+feature>
+```
+
+普通调度会提示全局文件重叠，但可以把冲突任务串行安排；退出成功不替代计划校验通过。
+缺失依赖、循环或非法元数据必须修复；无顺序的写读共享须核对是否缺少 `depends_on`，
+有生产者/消费者关系时补齐依赖，不把调度器的串行回退当作业务顺序。
+
+需要检查所有任务间都没有写写/写读冲突时，再运行严格检查：
 
 ```bash
 loom tasks --spec-dir specs/<date+feature> --validate
 ```
+
+`--validate` 对全局写写/写读重叠及缺少 `owns` 返回失败，即使任务已有依赖顺序也不豁免；
+它不是每个合法串行计划都必须通过的门禁。有序写读可在计划校验通过、调度顺序正确后保留，
+并在 `handoffs/planning.json` 说明重叠路径、依赖顺序与严格检查结果；执行时仍须遵守任务启动门禁。
+不要仅为通过严格检查删除真实 `reads`、伪造 `owns` 或合并合理的分层任务。
 
 ## 上下文交接
 
@@ -113,13 +129,14 @@ planning 完成后，拆分过程、中间推理和探索性搜索输出可以�
 - [ ] 每个 task 的 `requirements` 与 `behavior_ids` 覆盖 `requirements.json` 中对应 REQ/behavior。
 - [ ] `specs/<date+feature>/traceability.json` 包含每个 REQ/behavior 到 task 的初始映射。
 - [ ] task 可独立编译或验证。
+- [ ] 写入归属互斥；上游产物的真实读取与依赖顺序已声明，未把严格全局冲突检查等同于计划合法性。
 - [ ] 分层顺序来自 constitution.md。
 - [ ] 遵守 constitution.md 编码红线。
 
 <!-- loom:generate:model-selection -->
 ## 模型选择策略
 
-使用最强大的模型来处理每个角色，以节省成本并提高效率：
+以下为未经本项目真实任务集校准的启发式候选，不承诺固定成本或成功率。实际选择须符合可用模型、预算、任务风险和后续评测结果，不按角色数强制分配模型：
 
 **机械实现任务**（隔离函数、1-2 个文件、Requirement ID 与验收映射完整、上下文无 UNKNOWN）：使用快速、便宜的模型。只有事实已落盘且不存在接口/安全判断时，才把任务视为机械实现
 

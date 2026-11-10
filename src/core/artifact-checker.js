@@ -6,11 +6,14 @@
  * 不执行代码，只做文件系统和文本扫描。
  */
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { sha256File } from './fingerprints.js';
+import { validateReceiptFile } from './receipts.js';
+import { parseVerdict } from './report-verdict.js';
+export { parseVerdict } from './report-verdict.js';
 
 // 占位符标记：大写形式，区分大小写，避免误伤正文 "todo list" 这类普通词
 const PLACEHOLDER_MARKER_RE = /\b(TBD|TODO|FIXME|XXX)\b/;
@@ -82,13 +85,15 @@ export function isReportPassing(specDir, filename, options = {}) {
   const verdict = parseVerdict(content);
   if (verdict) {
     if (verdict !== 'PASS') return false;
-    return !options.requireEvidence || validateReportEvidence(specDir, content, options).ok;
+  } else {
+    // fallback 启发式（无显式裁定时保守判断）
+    const hasFail = /\bFAIL\b|失败|不通过|\bBLOCKER\b/.test(content);
+    const hasPass = /\bPASS\b|通过|all checks passed/i.test(content);
+    if (!hasPass || hasFail) return false;
   }
-  // fallback 启发式（无显式裁定时保守判断）
-  const hasFail = /\bFAIL\b|失败|不通过|\bBLOCKER\b/.test(content);
-  const hasPass = /\bPASS\b|通过|all checks passed/i.test(content);
-  if (!hasPass || hasFail) return false;
-  return !options.requireEvidence || validateReportEvidence(specDir, content, options).ok;
+  const declaresReceipt = /^\s*(?:[-*]\s*)?evidence-receipt\s*:/mi.test(content);
+  const needsEvidence = options.requireEvidence || options.requireRunner || options.trustedPublicKey || declaresReceipt;
+  return !needsEvidence || validateReportEvidence(specDir, content, options).ok;
 }
 
 /**
@@ -103,8 +108,45 @@ export function validateReportEvidence(specDir, content, options = {}) {
   const expectedHash = field('evidence-sha256')?.toLowerCase();
   const expectedTree = field('evidence-git-tree');
   const expectedDiff = field('evidence-diff-sha256')?.toLowerCase();
+  const receiptFile = field('evidence-receipt');
   const errors = [];
 
+  if (receiptFile) {
+    let checked;
+    try {
+      const root = realpathSync(specDir);
+      const candidate = resolve(specDir, receiptFile);
+      const inside = path => {
+        const rel = relative(root, path);
+        return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+      };
+      if (isAbsolute(receiptFile) || !inside(candidate) || !inside(realpathSync(candidate))) {
+        throw new Error('evidence-receipt escapes spec directory');
+      }
+      checked = validateReceiptFile(candidate, errors, {
+        specDir,
+        projectRoot: options.projectRoot || options.worktreeRoot,
+        requireVersionBinding: true,
+        requireRunner: options.requireRunner === true,
+        trustedPublicKey: options.trustedPublicKey
+      });
+      const receipt = checked.receipt;
+      if (receipt?.schema_version !== 2 || receipt?.kind !== 'test' || receipt?.verdict !== 'pass') {
+        errors.push('Report requires a passing v2 execution receipt');
+      }
+      if (options.expectedStage && receipt?.stage !== options.expectedStage) errors.push('Receipt stage mismatch');
+      const evidence = receipt?.evidence?.find(ev => ev.log_file === evidenceFile);
+      if (!evidence || evidence.command !== command || String(evidence.exit_code) !== exitCode ||
+        evidence.log_sha256 !== expectedHash || receipt?.snapshot?.sha256 !== field('evidence-snapshot-sha256')) {
+        errors.push('Report evidence fields do not match receipt');
+      }
+    } catch (error) {
+      errors.push(`Cannot validate evidence-receipt: ${error.message}`);
+    }
+    return { ok: errors.length === 0, errors, command, exitCode, evidenceFile,
+      authenticated: checked?.authenticated === true, versionBound: checked?.versionBound === true };
+  }
+  if (options.requireRunner || options.trustedPublicKey) errors.push('Trusted runner evidence requires evidence-receipt');
   if (!command) errors.push('missing evidence-command');
   if (exitCode !== '0') errors.push('evidence-exit-code must be 0');
   if (!evidenceFile) errors.push('missing evidence-file');
@@ -140,9 +182,18 @@ export function validateReportEvidence(specDir, content, options = {}) {
     if (isAbsolute(evidenceFile) || rel.startsWith('..') || isAbsolute(rel)) {
       errors.push('evidence-file escapes spec directory');
     } else {
-      actualHash = sha256File(candidate);
-      if (!actualHash) errors.push('evidence-file missing');
-      else if (expectedHash && actualHash !== expectedHash) errors.push('evidence-sha256 mismatch');
+      try {
+        const realRel = relative(realpathSync(specDir), realpathSync(candidate));
+        if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+          errors.push('evidence-file escapes spec directory');
+        } else {
+          actualHash = sha256File(candidate);
+          if (!actualHash) errors.push('evidence-file missing');
+          else if (expectedHash && actualHash !== expectedHash) errors.push('evidence-sha256 mismatch');
+        }
+      } catch {
+        errors.push('evidence-file missing or unreadable');
+      }
     }
   }
 
@@ -199,27 +250,6 @@ function markdownReportPasses(specDir, file) {
   } catch {
     return false;
   }
-}
-
-/**
- * 解析报告里的结构化裁定。
- * 优先读显式标记（任一行匹配 `verdict: PASS` / `**Verdict:** FAIL` / `结论：通过`），
- * 只认整行的裁定字段，不再扫全文关键词（避免 "确保不会 FAIL" 这类句子误判）。
- * @returns {'PASS'|'FAIL'|null} null 表示报告未给出明确裁定
- */
-export function parseVerdict(content) {
-  const lines = content.split('\n');
-  for (const line of lines) {
-    // 匹配：可选 markdown 强调/前缀 + verdict/结论 + 分隔符 + 值
-    const m = line.match(/^[\s>*_#-]*(?:verdict|结论|裁定)\s*[:：]\s*\**\s*([A-Za-z一-龥]+)/i);
-    if (m) {
-      const v = m[1].toUpperCase();
-      if (v === 'PASS' || v === '通过') return 'PASS';
-      if (v === 'FAIL' || v === '失败' || v === '不通过' || v === 'BLOCKED') return 'FAIL';
-      if (v === 'PARTIAL' || v === '部分') return 'PARTIAL';
-    }
-  }
-  return null;
 }
 
 // ── Skill-specific 验证 ────────────────────────────────────────────────────

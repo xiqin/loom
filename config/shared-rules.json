@@ -6,6 +6,18 @@
   "version": 1,
   "rules": [
     {
+      "id": "independent-failure-signal",
+      "heading": "独立失败信号与实现顺序",
+      "content": "默认实现 → 重构 → 持久化 public boundary 行为测试 → 验证。bug 和关键不变量还须有独立于待改实现的预期：来自已批准意图、原始复现或既有不变量；保留真实 baseline 观察、修复后同口径观察和回归证据。缺依赖、导入错误、超时与行为失败分开记录。失败信号可以是 CLI、HTTP、轨迹重放或 probe，不以测试代码的写作先后证明质量；本段是执行指导，不是假装已有受保护的机器门禁。",
+      "injectTo": ["loom-test-after-implementation", "loom-systematic-debugging"]
+    },
+    {
+      "id": "capability-evidence",
+      "heading": "按实际能力核验失败、恢复与资源证据",
+      "content": "从本次需求和交付声明选择适用场景，不要求所有任务模拟所有故障。在既有测试/验证报告中记录适用能力、触发方式、预期、实测结果和证据路径：\n\n- 保存：检查实际持久化/重读结果及失败反馈，失败不得被后续成功提示覆盖。\n- 降级：检查故障后仍可操作的集合，不得重新进入已不可用状态；恢复只按声明支持的范围验证。\n- 资源：观察实际替换、关闭或取消后的资源变化，不能只凭代码存在 `dispose/close/finally` 判定；有限次数观察不等于长期无泄漏。\n\n区分原生失败、测试包装触发的真实失败和模拟，不混称真实故障；未诱发目标失败属于准备不足，不算该失败路径通过。证据缺失或场景不适用须说明依据，不用正常流程通过、覆盖率或体验确认替代失败/恢复证据。本规则是执行指导，不新增机器门禁，也不证明模型稳定性。",
+      "injectTo": ["loom-test-after-implementation", "loom-verification-before-completion"]
+    },
+    {
       "id": "no-skip-step",
       "heading": "严令禁止跳步",
       "content": "严令禁止跳过任何步骤。每个步骤完成后必须显式触发下一步，不可自行终止。",

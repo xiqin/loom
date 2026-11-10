@@ -1,0 +1,117 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Loom Project Quality Profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "stack",
+    "scope",
+    "config_files",
+    "checks",
+    "not_applicable",
+    "rules",
+    "examples",
+    "exceptions"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "$ref": "#/definitions/id" },
+    "stack": { "$ref": "#/definitions/text" },
+    "scope": { "$ref": "#/definitions/paths" },
+    "config_files": { "$ref": "#/definitions/paths" },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "category", "command", "args"],
+        "properties": {
+          "id": { "$ref": "#/definitions/id" },
+          "category": { "$ref": "#/definitions/category" },
+          "command": { "$ref": "#/definitions/argument" },
+          "args": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[^\\u0000\\r\\n]*$" }
+          },
+          "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 3600000 }
+        }
+      }
+    },
+    "not_applicable": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "reason"],
+        "properties": {
+          "category": { "$ref": "#/definitions/category" },
+          "reason": { "$ref": "#/definitions/text" }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "severity", "source", "guidance"],
+        "properties": {
+          "id": { "$ref": "#/definitions/id" },
+          "kind": { "enum": ["mechanical", "human"] },
+          "severity": { "enum": ["error", "warning"] },
+          "source": { "$ref": "#/definitions/text" },
+          "guidance": { "$ref": "#/definitions/text" },
+          "check_id": { "$ref": "#/definitions/id" }
+        }
+      }
+    },
+    "examples": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "purpose", "rule_ids"],
+        "properties": {
+          "path": { "$ref": "#/definitions/text" },
+          "purpose": { "$ref": "#/definitions/text" },
+          "rule_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/definitions/id" }
+          }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "file"],
+        "properties": {
+          "rule_id": { "$ref": "#/definitions/id" },
+          "file": { "$ref": "#/definitions/text" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "argument": { "type": "string", "pattern": "^[^\\u0000\\r\\n]+$" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "category": { "enum": ["lint", "format", "typecheck", "test", "security", "architecture"] },
+    "paths": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/text" }
+    }
+  }
+}

@@ -29,20 +29,17 @@ user-invocable: true
 
 ### Step 2：同步图后端
 
-先读取 `.loom/graph.config.json` 确认当前图后端；配置不存在时默认 codegraph（向后兼容）。
+先确认用户选择、已有索引和当前真正可用的图工具。初始化/配置声明不等于后端可运行；
+用户未选择建图时不自动创建索引或 `.loom`。
 
 ```bash
-loom index            # 同步当前图后端；后端不可用时跳过
-loom index --check    # 检查图后端状态；后端不可用时跳过
+loom index            # 当前 CLI 仅委派给实际可用的 codegraph，不是所有后端的统一执行层
+loom index --check    # 检查 codegraph；必须检查真实输出与退出状态
 ```
 
-**图后端可用**时，AI 通过 loom 暴露的固定 MCP 工具按需查询（不直接调用后端专属工具名）：
-
-- `loom_graph_status` — 查询后端能力、新鲜度和可用性
-- `loom_graph_query` — 统一图查询入口（capability：explore / definition / references / impact 等）
-- `loom_graph_sync` — 同步或检查索引
-
-> 当后端是 codegraph 时，`loom_graph_*` 内部委派给 `codegraph_explore` 等 MCP 工具；AI 不需要也不应该直接引用 `codegraph_*` 工具名。
+查询时使用当前宿主实际暴露的工具，例如已有 `.codegraph/` 时优先调用可用的
+`codegraph_explore`。只有 `loom_graph_*` 确实可调用时才使用该封装；不能把文档中的
+工具名当作已实现 API。其他后端必须有自己的真实集成，不声称 `loom index` 已同步它们。
 
 图后端不可用（后端为 `none`、marker 不存在或 `freshness=unavailable`）时，在报告中注明“图后端不可用，图索引同步跳过”，不中断流水线。
 
@@ -84,6 +81,7 @@ loom memory export
 
 - 一般性代码变更（无决策、无踩坑、无偏好变化）→ 不更新 memory。
 - 临时调试信息、过程性日志 → 不写入。
+- 用户明确要求不创建 `.loom` → 不为同步或记录记忆违反该约束。
 
 ### Step 4：必要时更新入口文件
 

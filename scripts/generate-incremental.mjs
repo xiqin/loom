@@ -12,8 +12,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { execSync, execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -89,7 +89,10 @@ const SCRIPTS = [
     cmd: 'node scripts/generate-review-summary.mjs',
     inputs: [
       'config/review.schema.json',
+      'config/review-contract.schema.json',
       'scripts/generate-review-summary.mjs',
+      'scripts/lib/review-guidance.mjs',
+      'skills/loom-subagent-driven-development/combined-reviewer-prompt.md',
       'scripts/lib/generate-check.mjs',
     ],
   },
@@ -101,28 +104,29 @@ const SCRIPTS = [
 function hashPath(relPath) {
   const abs = join(ROOT, relPath);
   if (!existsSync(abs)) return 'missing';
+  if (statSync(abs).isFile()) return createHash('sha256').update(readFileSync(abs)).digest('hex');
 
-  // 目录：用 git ls-files 获取所有跟踪文件列表，再哈希内容
-  // 回退：直接读取目录下所有文件（未初始化 git 时）
+  let files;
   try {
-    const files = execSync(`git -C "${ROOT}" ls-files -- "${abs}"`, { encoding: 'utf-8' })
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .sort();
-
-    if (files.length === 0) return 'empty';
-
-    const h = createHash('sha256');
-    for (const f of files) {
-      h.update(f);
-      h.update(readFileSync(join(ROOT, f)));
-    }
-    return h.digest('hex');
+    files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', relPath],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
   } catch {
-    // 非 git 环境，直接哈希单文件
-    return createHash('sha256').update(readFileSync(abs)).digest('hex').slice(0, 16);
+    files = [];
+    const visit = path => {
+      for (const entry of readdirSync(join(ROOT, path), { withFileTypes: true })) {
+        const child = join(path, entry.name);
+        if (entry.isDirectory()) visit(child);
+        else files.push(child);
+      }
+    };
+    visit(relPath);
   }
+  const h = createHash('sha256');
+  for (const file of files.sort()) {
+    h.update(file.replaceAll('\\', '/'));
+    h.update(existsSync(join(ROOT, file)) ? readFileSync(join(ROOT, file)) : 'missing');
+  }
+  return h.digest('hex');
 }
 
 /** 计算一个脚本所有 inputs 的联合哈希 */

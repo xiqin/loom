@@ -1,11 +1,8 @@
 ---
 name: loom-converge
 description: >
-  After implementation and before final verification, compare current code/tests against the intent inventory
-  (requirements.json + traceability.json). Classify each requirement/behavior as covered, missing, partial,
-  contradicts, or unrequested. Append missing/partial/contradicts as new tasks back to executing. Repeat until
-  converged: zero blocker findings. Outputs convergence-report.json. Use when: executing produced test-report.md
-  but before loom-verification-before-completion.
+  Check local behavior references, then independently review code and test semantics against approved requirements.
+  Use when: executing produced test-report.md and implementation drift must be checked before final verification.
 when_to_use: After executing test-reporter PASS and before verification, to catch implementation drift.
 argument-hint: <spec directory containing requirements.json, traceability.json, plan.md, tasks/>
 user-invocable: true
@@ -30,13 +27,15 @@ user-invocable: true
 
 调用 loom MCP 工具 `loom_converge`（参数 `spec_dir`、`round`）。
 
-工具读取 `requirements.json`、`traceability.json`，对每个 behavior 分类为 covered/missing/partial/contradicts/unrequested，输出 `convergence-report.json`。返回 `ok:false` 表示有 blocker（missing/contradicts），需要回流 executing。
+工具读取 `requirements.json`、`traceability.json`，对每个 behavior 的引用分类为 mapped/missing/partial/unrequested，输出 `convergence-report.json`。引用必须指向可读取的非空本地文件；空文件、目录、URL、URN 或仅有哈希的声明不能作为验证依据。返回 `ok:false` 表示引用存在 blocker，需要回流 executing。
+
+工具报告的 `assessment_scope: reference-integrity` 和 `semantic_verification: not_performed` 明确限定检查范围。`mapped` 和 `reference_coverage: 100%` 仅表示引用完整，不表示测试已执行、验收已覆盖或代码已完成。当前自动门禁不替代下一步的语义审查。
 
 > 说明：`scripts/converge.mjs` 是该工具的实现，运行在 loom MCP 服务器进程内。不要在用户项目里用 `node skills/...` 调用（部署后路径会断裂）。
 
 ### Step 2：逐 behavior 分类
 
-对每个 `REQ-xxx-Bnn` behavior，依据 `traceability.json` 的 `tests`/`evidence` 与实际代码/测试文件，分类为：
+逐项读取实际代码、测试断言和执行证据，对每个 `REQ-xxx-Bnn` 做独立语义审查，将结果写入审查记录，不用 `mapped` 代替以下判定：
 
 - `covered`：tests 引用真实存在的测试文件，且 evidence 引用真实日志，且 behavior 的 acceptance 被测试覆盖。
 - `missing`：traceability 中无 tests 或 evidence，或引用文件不存在。
@@ -79,16 +78,17 @@ user-invocable: true
   "stage": "converge",
   "round": 1,
   "status": "converged|needs_another_round",
+  "assessment_scope": "reference-integrity",
+  "semantic_verification": "not_performed",
   "classification": {
-    "REQ-001-B01": "covered",
-    "REQ-001-B02": "covered",
+    "REQ-001-B01": "mapped",
+    "REQ-001-B02": "mapped",
     "REQ-001-B03": "missing"
   },
   "findings": ["..."],
   "new_tasks": ["T2", "T3"],
   "coverage": {
-    "behavior_coverage": "67%",
-    "acceptance_coverage": "55%"
+    "reference_coverage": "67%"
   },
   "created_at": "2026-07-20T18:30:00Z"
 }
@@ -98,7 +98,7 @@ user-invocable: true
 
 - 若存在任何 `blocker` finding（`missing` / `contradicts`）：状态为 `needs_another_round`，状态机不允许进入 `verification`；回到 `executing` 处理新 task。
 - 若只有 `partial` 且用户显式接受：可标记 `accepted_partial` 并进入 verification，但必须在报告中记录。
-- 若全部 `covered` 且无 `unrequested` blocker：状态为 `converged`，允许进入 verification。
+- 若引用全部 `mapped`，且独立语义审查全部 `covered`、无 `unrequested` blocker，才允许进入 verification。不得仅凭工具返回 `converged` 宣布交付完成。
 
 ### Step 7：迭代
 

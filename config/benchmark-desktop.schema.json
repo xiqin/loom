@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "loom-benchmark-desktop",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "transcript_sha256",
+    "thread_id",
+    "turn_id",
+    "model",
+    "provider",
+    "native_completion",
+    "items_observed",
+    "tools_observed",
+    "warnings_observed",
+    "mcp_startup_failures",
+    "usage",
+    "task_verdict",
+    "protected_execution",
+    "provider_model_authenticated",
+    "authenticated",
+    "campaign_attached",
+    "errors"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "status": { "enum": ["observed", "unavailable"] },
+    "transcript_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "thread_id": { "$ref": "#/$defs/identity" },
+    "turn_id": { "$ref": "#/$defs/identity" },
+    "model": { "$ref": "#/$defs/identity" },
+    "provider": { "$ref": "#/$defs/identity" },
+    "native_completion": { "type": "boolean" },
+    "items_observed": { "type": "integer", "minimum": 0 },
+    "tools_observed": { "type": "integer", "minimum": 0 },
+    "warnings_observed": { "type": "integer", "minimum": 0 },
+    "mcp_startup_failures": { "type": "integer", "minimum": 0 },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_retry_notifications",
+        "transport_disconnects",
+        "mcp_startup_failures",
+        "completed_commands"
+      ],
+      "properties": {
+        "runtime_retry_notifications": { "type": "integer", "minimum": 0 },
+        "transport_disconnects": { "type": "integer", "minimum": 0 },
+        "mcp_startup_failures": { "type": "integer", "minimum": 0 },
+        "completed_commands": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "usage": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/usage" }] },
+    "task_verdict": { "const": "not_assessed" },
+    "protected_execution": { "const": "not_attested" },
+    "provider_model_authenticated": { "const": false },
+    "authenticated": { "const": false },
+    "campaign_attached": { "const": false },
+    "errors": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "identity": { "type": ["string", "null"], "minLength": 1 },
+    "counter": { "type": ["integer", "null"], "minimum": 0 },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "totalTokens",
+        "inputTokens",
+        "cachedInputTokens",
+        "cacheWriteInputTokens",
+        "outputTokens",
+        "reasoningOutputTokens"
+      ],
+      "properties": {
+        "totalTokens": { "$ref": "#/$defs/counter" },
+        "inputTokens": { "$ref": "#/$defs/counter" },
+        "cachedInputTokens": { "$ref": "#/$defs/counter" },
+        "cacheWriteInputTokens": { "$ref": "#/$defs/counter" },
+        "outputTokens": { "$ref": "#/$defs/counter" },
+        "reasoningOutputTokens": { "$ref": "#/$defs/counter" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "total", "last", "updates", "invoice_cost_usd", "counter_semantics"],
+      "properties": {
+        "status": { "enum": ["complete", "partial"] },
+        "total": { "$ref": "#/$defs/counters" },
+        "last": { "$ref": "#/$defs/counters" },
+        "updates": { "type": "integer", "minimum": 1 },
+        "invoice_cost_usd": { "type": "null" },
+        "counter_semantics": { "const": "codex-app-server-native-not-cross-host-normalized" }
+      }
+    }
+  }
+}

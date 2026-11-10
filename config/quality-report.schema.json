@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Loom Quality Execution Bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_file",
+    "profile_sha256",
+    "binding_sha256",
+    "verdict",
+    "checks",
+    "errors",
+    "human_review"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "profile_file": { "type": "string" },
+    "profile_sha256": { "$ref": "#/definitions/hash" },
+    "binding_sha256": { "$ref": "#/definitions/hash" },
+    "verdict": { "enum": ["pass", "fail"] },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "receipt_file", "receipt_sha256"],
+        "properties": {
+          "id": { "type": "string" },
+          "receipt_file": { "type": "string", "pattern": "^receipts/tests/[^/\\\\]+\\.json$" },
+          "receipt_sha256": { "$ref": "#/definitions/hash" }
+        }
+      }
+    },
+    "errors": { "type": "array", "items": { "type": "string" } },
+    "human_review": { "const": "not_assessed" }
+  },
+  "definitions": {
+    "hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}

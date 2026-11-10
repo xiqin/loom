@@ -294,10 +294,16 @@ describe('checkSubagentContextStale', () => {
     expect(r.stale).toBe(true);
   });
 
-  it('not stale when constitution missing', () => {
+  it('cannot assess freshness when constitution is missing', () => {
     const loomDir = join(TEST_DIR, '.loom');
     seed(loomDir, { constitution: false });
-    expect(checkSubagentContextStale(loomDir)).toEqual({ exists: true, stale: false });
+    expect(checkSubagentContextStale(loomDir)).toEqual({
+      exists: true,
+      stale: null,
+      status: 'unavailable',
+      path: join(loomDir, 'contexts', 'subagent-context.md'),
+      reason: 'constitution_missing',
+    });
   });
 
   it('uses the embedded constitution hash instead of timestamp ordering', () => {

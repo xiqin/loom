@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { readQualityInputs } from './quality-profile.js';
 
 function sha256(content) {
   return createHash('sha256').update(content).digest('hex');
@@ -38,18 +39,26 @@ export function resolveTrackedPath(specDir, projectRoot, declaredPath) {
   const value = declaredPath.replace(/\\/g, '/').replace(/\/$/, '');
   if (!value || isAbsolute(value)) return null;
 
-  const specLocal = /^(?:spec\.md|plan\.md|requirements\.json|traceability\.json|artifact-analysis\.json|convergence-report\.json|review-request\.md|review-response\.md|progress\.md|pipeline\.state\.json|test-report\.md|verify-report\.md|qa-[^/]+\.md|manual-checklist\.md|tasks|task-states|handoffs|evidence|receipts|findings|implementation-packets)(?:\/|$)/;
+  const specLocal = /^(?:spec\.md|plan\.md|requirements\.json|traceability\.json|quality-inputs\.json|quality-report\.json|artifact-analysis\.json|convergence-report\.json|review-request\.md|review-response\.md|progress\.md|pipeline\.state\.json|test-report\.md|verify-report\.md|qa-[^/]+\.md|manual-checklist\.md|sources|tasks|task-states|handoffs|evidence|receipts|findings|implementation-packets)(?:\/|$)/;
   const base = specLocal.test(value) ? specDir : projectRoot;
   const candidate = resolve(base, value);
   return isInside(base, candidate) ? candidate : null;
 }
 
-export function fingerprintDeclaredPaths(paths, { specDir, projectRoot }) {
+function fingerprintDeclaredPath(declared, options) {
+  const path = resolveTrackedPath(options.specDir, options.projectRoot, declared);
+  if (!path) return null;
+  // A manifest hash alone cannot detect edits to the actual bound project files.
+  if (declared === 'quality-inputs.json' && existsSync(path)) {
+    readQualityInputs(options.projectRoot, options.specDir);
+  }
+  return fingerprintPath(path);
+}
+
+export function fingerprintDeclaredPaths(paths, options) {
   const result = {};
   for (const declared of [...new Set(paths || [])].sort()) {
-    const path = resolveTrackedPath(specDir, projectRoot, declared);
-    if (!path) continue;
-    const digest = fingerprintPath(path);
+    const digest = fingerprintDeclaredPath(declared, options);
     if (digest) result[declared] = digest;
   }
   return result;
@@ -58,10 +67,13 @@ export function fingerprintDeclaredPaths(paths, { specDir, projectRoot }) {
 export function compareFingerprints(expected, options) {
   const stale = [];
   for (const [declared, digest] of Object.entries(expected || {})) {
-    const path = resolveTrackedPath(options.specDir, options.projectRoot, declared);
-    const actual = path ? fingerprintPath(path) : null;
-    if (!actual) stale.push({ path: declared, reason: 'missing' });
-    else if (actual !== digest) stale.push({ path: declared, reason: 'changed' });
+    try {
+      const actual = fingerprintDeclaredPath(declared, options);
+      if (!actual) stale.push({ path: declared, reason: 'missing' });
+      else if (actual !== digest) stale.push({ path: declared, reason: 'changed' });
+    } catch (error) {
+      stale.push({ path: declared, reason: 'invalid', error: error.message });
+    }
   }
   return stale;
 }

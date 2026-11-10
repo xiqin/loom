@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { validateRequirementIntent } from './requirement-intent.js';
 
 export const BEHAVIOR_CATEGORIES = [
   'happy-path',
@@ -40,8 +41,9 @@ export function extractRequirementIds(content) {
   return [...new Set([...content.matchAll(/\bREQ-\d{3,}\b/g)].map(match => match[0]))];
 }
 
-export function buildRequirementsFromSpec(content) {
-  return {
+export function buildRequirementsFromSpec(content, { intentVersion = 1 } = {}) {
+  if (![1, 2].includes(intentVersion)) throw new Error('Unsupported requirements intentVersion');
+  const ledger = {
     requirements: extractRequirementIds(content).map(id => ({
       id,
       status: 'failing',
@@ -65,6 +67,19 @@ export function buildRequirementsFromSpec(content) {
       ]
     }))
   };
+  if (intentVersion === 2) {
+    ledger.schema_version = 2;
+    ledger.sources = [];
+    for (const requirement of ledger.requirements) {
+      requirement.intent = {
+        origin: 'inferred', source_refs: [],
+        rationale: 'Unreviewed draft from spec IDs; source-to-requirement meaning has not been established.',
+        decision: { status: 'proposed' }, examples: [], non_goals: [], invariants: [],
+        assumptions: [], questions: []
+      };
+    }
+  }
+  return ledger;
 }
 
 export function generateRequirementsFile(specDir, options = {}) {
@@ -75,8 +90,9 @@ export function generateRequirementsFile(specDir, options = {}) {
     return { ok: false, error: 'requirements.json already exists; pass force to overwrite' };
   }
 
-  const data = buildRequirementsFromSpec(readFileSync(specPath, 'utf8'));
-  writeFileSync(requirementsPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  const data = buildRequirementsFromSpec(readFileSync(specPath, 'utf8'), { intentVersion: options.intentVersion || 1 });
+  try { writeFileSync(requirementsPath, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', flag: options.force ? 'w' : 'wx' }); }
+  catch (error) { return { ok: false, error: error.message }; }
   return { ok: true, path: requirementsPath, count: data.requirements.length };
 }
 
@@ -100,6 +116,11 @@ export function validateRequirementsFile(specDir, errors, options = {}) {
     return { exists: true, specRequirementIds, requirementIds: [], behaviorIdsByRequirement: {}, behaviorCategoriesByRequirement: {} };
   }
 
+  const intent = validateRequirementIntent(specDir, data, { ready: options.intentReady !== false });
+  errors.push(...intent.errors);
+  if (intent.readiness === 'invalid') {
+    return { exists: true, specRequirementIds, requirementIds: [], behaviorIdsByRequirement: {}, behaviorCategoriesByRequirement: {}, intent };
+  }
   const entries = normalizeRequirementEntries(data, errors);
   const requirementIds = entries.map(entry => entry.id).filter(Boolean);
   const behaviorIdsByRequirement = Object.fromEntries(
@@ -137,7 +158,7 @@ export function validateRequirementsFile(specDir, errors, options = {}) {
     validateRequirementBehaviors(entry, errors, { requireTestPlan: options.requireTestPlan === true });
   }
 
-  return { exists: true, specRequirementIds, requirementIds, behaviorIdsByRequirement, behaviorCategoriesByRequirement };
+  return { exists: true, specRequirementIds, requirementIds, behaviorIdsByRequirement, behaviorCategoriesByRequirement, intent };
 }
 
 function normalizeRequirementEntries(data, errors) {
@@ -155,7 +176,7 @@ function normalizeRequirementEntries(data, errors) {
 function normalizeRequirementEntry(id, entry, index, errors) {
   if (!entry || typeof entry !== 'object') {
     errors.push(`requirements.json requirements[${index}] must be an object`);
-    return { id };
+    return { id, behaviors: [], types: [], requiredCategories: [], status: '', hasAcceptance: false };
   }
   const effectiveId = id || entry.id;
   if (!effectiveId) errors.push(`requirements.json requirements[${index}] missing id`);

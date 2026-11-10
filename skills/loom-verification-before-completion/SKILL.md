@@ -40,10 +40,22 @@ user-invocable: true
 2. 编译验证：读取 `.loom/rules/constitution.md` 中的 BUILD_CMD、VET_CMD 并执行；TEST_CMD 已由 test-reporter 执行时不重复。
 3. 占位符扫描：搜索 `TBD`、`TODO`、`implement later`、`fill in details`。
 4. 类型一致性检查：后续 task 使用的类型、方法签名和属性名与前序定义一致。
-5. 最终一致性核验：spec 功能清单在 test-report 中有对应验证。
+5. 最终一致性核验：spec 功能清单在 test-report 中有对应验证；按下方能力证据规则逐项读取适用场景的实际执行结果，核对其支持交付声明，缺证据则补做或明确保留未验证项，不得声称该能力已验证。
 6. Drift Check：确认实现仍匹配 spec 中的用户目标、没有遗漏验收标准、没有引入 spec 外范围、没有违反 constitution、没有留下未验证路径。
 7. 输出 `specs/<date+feature>/verify-report.md`。
 8. 写入 `specs/<date+feature>/handoffs/verification.json`，摘要说明验证结论、证据命令、关键产物和剩余风险。
+
+<!-- loom:generate:rule:capability-evidence -->
+**按实际能力核验失败、恢复与资源证据**
+
+从本次需求和交付声明选择适用场景，不要求所有任务模拟所有故障。在既有测试/验证报告中记录适用能力、触发方式、预期、实测结果和证据路径：
+
+- 保存：检查实际持久化/重读结果及失败反馈，失败不得被后续成功提示覆盖。
+- 降级：检查故障后仍可操作的集合，不得重新进入已不可用状态；恢复只按声明支持的范围验证。
+- 资源：观察实际替换、关闭或取消后的资源变化，不能只凭代码存在 `dispose/close/finally` 判定；有限次数观察不等于长期无泄漏。
+
+区分原生失败、测试包装触发的真实失败和模拟，不混称真实故障；未诱发目标失败属于准备不足，不算该失败路径通过。证据缺失或场景不适用须说明依据，不用正常流程通过、覆盖率或体验确认替代失败/恢复证据。本规则是执行指导，不新增机器门禁，也不证明模型稳定性。
+<!-- /loom:generate:rule:capability-evidence -->
 
 构建/检查的长输出保存到 `specs/<date+feature>/evidence/verification.log`；报告只保留 command、exit code、相对路径和 SHA-256。这样可验证且不占用后续上下文 token。
 

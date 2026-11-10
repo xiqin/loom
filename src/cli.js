@@ -80,6 +80,7 @@ program
   .command('list')
   .description('List available skills and commands')
   .option('--type <kind>', 'Filter: skills | commands | all', 'all')
+  .option('--json', 'Output versioned JSON for automation')
   .action(async (options) => {
     const { default: list } = await import('./commands/list.js');
     await list(options);
@@ -176,6 +177,323 @@ program
   .action(async (options) => {
     const { default: evidenceCommand } = await import('./commands/evidence.js');
     await evidenceCommand(options);
+  });
+
+const benchmarkCmd = program.command('benchmark')
+  .description('Prepare reproducible tasks, execute explicit runners and compare actual evidence');
+
+const hostSmokeCmd = program.command('host-smoke')
+  .description('Observe actual Codex host capabilities without model inference');
+
+const benchmarkReviewCmd = program.command('benchmark-review')
+  .description('Deliver anonymous benchmark code and record unverified external maintenance assessments');
+for (const action of ['prepare', 'start', 'submit', 'check', 'report']) {
+  const subcommand = benchmarkReviewCmd.command(action)
+    .requiredOption('--spec-dir <path>', 'Review evidence spec directory')
+    .option('--cwd <path>', 'Consumer project root');
+  if (action === 'prepare') subcommand
+    .requiredOption('--runs <ids...>', 'Explicit benchmark run IDs to package')
+    .option('--source-spec-dir <path>', 'Spec containing the source benchmark runs')
+    .option('--include-holdout', 'Explicitly permit held-out samples');
+  else subcommand.requiredOption('--pack <id>', 'Frozen review package ID');
+  if (action === 'start') subcommand.requiredOption('--case <id>', 'Anonymous case ID');
+  if (action === 'submit') subcommand
+    .requiredOption('--session <id>', 'Maintenance session ID')
+    .requiredOption('--response <path>', 'Project-relative external assessment JSON')
+    .option('--execute', 'Explicitly execute the follow-up code with local OS permissions')
+    .option('--timeout-ms <number>', 'Bound the follow-up command', '10000');
+  if (action === 'check') subcommand.option('--session <id>', 'Check submitted session evidence');
+  subcommand.action(async options => {
+    const { default: command } = await import('./commands/benchmark-review.js');
+    await command(action, options);
+  });
+}
+
+hostSmokeCmd.command('run')
+  .requiredOption('--spec-dir <path>', 'Spec directory for isolated host observations')
+  .option('--cwd <path>', 'Consumer project root')
+  .option('--codex-bin <path>', 'Installed Codex executable', 'codex')
+  .option('--timeout-ms <number>', 'Bound each host request', '15000')
+  .action(async options => {
+    const { default: command } = await import('./commands/host-smoke.js');
+    await command('run', options);
+  });
+hostSmokeCmd.command('check')
+  .requiredOption('--spec-dir <path>', 'Spec directory containing smoke evidence')
+  .requiredOption('--run <id>', 'Recorded host smoke run ID')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: command } = await import('./commands/host-smoke.js');
+    await command('check', options);
+  });
+
+benchmarkCmd.command('inspect')
+  .option('--task <id>', 'Inspect public task input only')
+  .option('--include-holdout', 'Explicitly include holdout task metadata')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: command } = await import('./commands/benchmark.js');
+    await command('inspect', options);
+  });
+
+benchmarkCmd.command('inspect-desktop')
+  .description('Inspect a saved Desktop RPC transcript without starting a host or model')
+  .requiredOption('--spec-dir <path>', 'Spec directory containing the saved transcript')
+  .requiredOption('--transcript <path>', 'Spec-relative transcript JSONL, at most two MiB')
+  .requiredOption('--model <name>', 'Explicit selected model to match against native metadata')
+  .requiredOption('--provider <name>', 'Explicit selected provider to match against native metadata')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: command } = await import('./commands/benchmark.js');
+    await command('inspect-desktop', options);
+  });
+
+for (const action of ['plan', 'prepare', 'run', 'execute', 'completion-check', 'grade', 'controls', 'recover', 'report', 'diagnose', 'diagnosis-check']) {
+  const subcommand = benchmarkCmd.command(action)
+    .requiredOption('--spec-dir <path>', 'Spec directory for benchmark artifacts')
+    .option('--cwd <path>', 'Consumer project root');
+  if (action === 'plan') subcommand
+    .requiredOption('--runner <path>', 'Project-relative explicit runner JSON')
+    .option('--tasks <ids...>', 'Freeze only these distinct corpus task IDs')
+    .option('--repetitions <number>', 'Repetitions per task and variant', '3')
+    .option('--include-holdout', 'Explicitly schedule held-out tasks');
+  if (action === 'prepare') subcommand
+    .requiredOption('--task <id>', 'Corpus task ID')
+    .option('--variant <name>', 'baseline, concise or kernel', 'concise')
+    .option('--repetition <number>', 'Frozen repetition identity', '1')
+    .option('--plan <path>', 'Spec-relative frozen campaign plan')
+    .option('--include-holdout', 'Explicitly prepare a held-out task');
+  if (action === 'run') subcommand
+    .requiredOption('--run <id>', 'Prepared run ID')
+    .requiredOption('--runner <path>', 'Project-relative explicit runner JSON')
+    .option('--plan <path>', 'Required spec-relative frozen plan for a plan-bound attempt')
+    .option('--execute', 'Explicitly authorize this potentially billed agent command');
+  if (action === 'execute') subcommand
+    .requiredOption('--run <id>', 'Fresh plan-bound prepared run ID')
+    .requiredOption('--runner <path>', 'Project-relative explicit runner JSON')
+    .requiredOption('--plan <path>', 'Spec-relative frozen campaign plan')
+    .requiredOption('--sandbox <path>', 'Project-relative pinned Docker grading declaration')
+    .option('--execute', 'Authorize execution only after grading readiness, then independently grade');
+  if (action === 'completion-check') subcommand.requiredOption('--run <id>', 'Run with saved completion evidence');
+  if (action === 'grade') subcommand.requiredOption('--run <id>', 'Prepared run ID');
+  if (action === 'controls') subcommand.option('--include-holdout', 'Calibrate holdout controls as well as development controls');
+  if (action === 'grade' || action === 'controls') subcommand.option('--sandbox <path>', 'Project-relative explicit pinned Docker grading declaration');
+  if (action === 'recover') subcommand
+    .requiredOption('--run <id>', 'Interrupted prepared run ID')
+    .requiredOption('--session <uuid>', 'Exact Docker grading session UUID')
+    .requiredOption('--sandbox <path>', 'Original project-relative Docker declaration')
+    .option('--execute', 'Remove only the selected stopped-controller session container');
+  if (action === 'report') subcommand.requiredOption('--plan <path>', 'Spec-relative frozen campaign plan');
+  if (action === 'diagnose') subcommand.requiredOption('--plan <path...>', 'One to eight spec-relative frozen campaign plans');
+  if (action === 'diagnosis-check') subcommand.requiredOption('--diagnosis <path>', 'Spec-relative saved diagnosis for read-only revalidation');
+  subcommand.action(async options => {
+    const { default: command } = await import('./commands/benchmark.js');
+    await command(action, options);
+  });
+}
+
+const failureSignalsCmd = program.command('failure-signals')
+  .description('Execute source-bound baseline/current observations and regression');
+
+failureSignalsCmd.command('snapshot')
+  .option('--cwd <path>', 'Baseline Git root to identify without running probes')
+  .action(async options => {
+    const { default: command } = await import('./commands/failure-signals.js');
+    await command('snapshot', options);
+  });
+
+for (const action of ['inspect', 'run', 'check']) {
+  const subcommand = failureSignalsCmd.command(action)
+    .requiredOption('--spec-dir <path>', 'Spec with sources/failure-signals.json')
+    .option('--cwd <path>', 'Current consumer Git root');
+  if (action === 'run') subcommand.option('--signing-key <path>', 'External protected Ed25519 private key');
+  if (action === 'check') subcommand
+    .option('--public-key <path>', 'Separately trusted public key')
+    .option('--require-trusted', 'Require authenticated execution evidence')
+    .option('--behavior <id>', 'Required behavior (repeatable)', (value, list) => [...list, value], []);
+  subcommand
+    .action(async options => {
+      const { default: command } = await import('./commands/failure-signals.js');
+      await command(action, options);
+    });
+}
+
+const qualityCmd = program.command('quality')
+  .description('Inspect, bind and execute project-native quality profiles');
+
+qualityCmd.command('discover')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: qualityCommand } = await import('./commands/quality.js');
+    await qualityCommand('discover', options);
+  });
+
+qualityCmd.command('inspect')
+  .requiredOption('--profile <path>', 'Project-relative quality profile JSON')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: qualityCommand } = await import('./commands/quality.js');
+    await qualityCommand('inspect', options);
+  });
+
+qualityCmd.command('bind')
+  .requiredOption('--profile <path>', 'Project-relative quality profile JSON')
+  .requiredOption('--spec-dir <path>', 'Spec directory for frozen inputs')
+  .option('--replace', 'Explicitly replace a prior binding; old approvals may become stale')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: qualityCommand } = await import('./commands/quality.js');
+    await qualityCommand('bind', options);
+  });
+
+qualityCmd.command('run')
+  .requiredOption('--spec-dir <path>', 'Spec with quality-inputs.json')
+  .option('--signing-key <path>', 'External protected Ed25519 private key')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: qualityCommand } = await import('./commands/quality.js');
+    await qualityCommand('run', options);
+  });
+
+qualityCmd.command('check')
+  .requiredOption('--spec-dir <path>', 'Spec with a current quality report')
+  .option('--public-key <path>', 'Separately trusted Ed25519 public key')
+  .option('--require-trusted', 'Require externally authenticated execution evidence')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: qualityCommand } = await import('./commands/quality.js');
+    await qualityCommand('check', options);
+  });
+
+const intentCmd = program.command('intent')
+  .description('Capture original inputs and inspect explicit requirement intent');
+
+intentCmd.command('capture')
+  .requiredOption('--spec-dir <path>', 'Existing consumer spec directory')
+  .requiredOption('--source-file <path>', 'Exact original UTF-8 input file')
+  .requiredOption('--id <id>', 'Stable source ID, such as SRC-001')
+  .requiredOption('--source-version <number>', 'Immutable positive source version')
+  .option('--kind <kind>', 'user-request, document, issue or repository', 'user-request')
+  .option('--locator <text>', 'Declared external origin/version identifier')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: intentCommand } = await import('./commands/intent.js');
+    intentCommand('capture', options);
+  });
+
+intentCmd.command('draft')
+  .requiredOption('--spec-dir <path>', 'Spec with an existing spec.md')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: intentCommand } = await import('./commands/intent.js');
+    intentCommand('draft', options);
+  });
+
+intentCmd.command('check')
+  .requiredOption('--spec-dir <path>', 'Spec with a v2 requirements.json')
+  .option('--draft', 'Check integrity but report unresolved readiness separately')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: intentCommand } = await import('./commands/intent.js');
+    intentCommand('check', options);
+  });
+
+intentCmd.command('impact')
+  .requiredOption('--spec-dir <path>', 'Current v2 requirement ledger')
+  .requiredOption('--before <path>', 'Prior v2 spec directory to compare')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: intentCommand } = await import('./commands/intent.js');
+    intentCommand('impact', options);
+  });
+
+const workflowCmd = program.command('workflow')
+  .description('Check workflow contracts and explicitly migrate legacy runs');
+
+workflowCmd.command('check')
+  .description('Validate existing consumer workflow without initializing .loom')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: workflowCommand } = await import('./commands/workflow.js');
+    workflowCommand('check', options);
+  });
+
+const workflowMigrateCmd = workflowCmd.command('migrate')
+  .description('Preview and approve a fresh pending run; never rewrite the legacy run');
+
+workflowMigrateCmd.command('plan')
+  .requiredOption('--source <path>', 'Legacy specs/<name> or qa/<name> directory')
+  .requiredOption('--target <path>', 'New specs/<name> or qa/<name> directory')
+  .option('--cwd <path>', 'Consumer project root')
+  .option('--type <pipeline>', 'Configured pipeline to pin (default: legacy pipeline type)')
+  .option('--baseline <sha>', 'Explicit full historical commit SHA for ownership policies')
+  .option('--out <path>', 'Write preview exclusively outside source and target')
+  .action(async options => {
+    const { default: workflowCommand } = await import('./commands/workflow.js');
+    workflowCommand('plan', options);
+  });
+
+workflowMigrateCmd.command('apply')
+  .requiredOption('--plan <path>', 'Saved migration preview JSON')
+  .requiredOption('--approve <sha256>', 'Exact SHA-256 of the approved preview')
+  .option('--cwd <path>', 'Consumer project root')
+  .action(async options => {
+    const { default: workflowCommand } = await import('./commands/workflow.js');
+    workflowCommand('apply', options);
+  });
+
+const verifyCmd = program
+  .command('verify')
+  .description('Execute verification commands and validate version-bound receipts')
+  .enablePositionalOptions();
+
+verifyCmd
+  .command('run')
+  .description('Run a command without shell interpolation and record actual execution evidence')
+  .requiredOption('--spec-dir <path>', 'Artifact directory: specs/<name> or qa/<name>')
+  .option('--cwd <path>', 'Git worktree root')
+  .option('--stage <stage>', 'executing or verification', 'verification')
+  .option('--timeout <milliseconds>', 'Execution timeout', '300000')
+  .option('--signing-key <path>', 'External Ed25519 private key file')
+  .option('--requirement <id>', 'Declared requirement (repeatable)', (value, list) => [...list, value], [])
+  .option('--behavior <id>', 'Declared behavior (repeatable)', (value, list) => [...list, value], [])
+  .option('--resolves <id>', 'Finding explicitly verified by this run (repeatable)', (value, list) => [...list, value], [])
+  .argument('<command>', 'Executable to run, after --')
+  .argument('[args...]', 'Executable arguments')
+  .passThroughOptions()
+  .action(async (command, args, options) => {
+    const { default: verifyCommand } = await import('./commands/verify.js');
+    await verifyCommand('run', options, command, args);
+  });
+
+program.command('review')
+  .description('Record explicit reviewer judgments as version-bound receipts')
+  .command('record')
+  .requiredOption('--spec-dir <path>', 'Artifact directory: specs/<name> or qa/<name>')
+  .option('--cwd <path>', 'Git worktree root')
+  .requiredOption('--task <id>', 'Reviewed task ID')
+  .requiredOption('--role <role>', 'Reviewer role, such as standards or spec')
+  .requiredOption('--actor <name>', 'Reviewer identity declaration')
+  .requiredOption('--verdict <verdict>', 'pass, fail, blocked, changes_requested or needs_context')
+  .requiredOption('--report-file <path>', 'Nonempty report relative to the spec')
+  .requiredOption('--findings-file <path>', 'Findings ledger: findings/<name>.json')
+  .option('--signing-key <path>', 'External Ed25519 private key; unsigned candidates cannot satisfy strict review gates')
+  .action(async options => {
+    const { default: reviewCommand } = await import('./commands/review.js');
+    reviewCommand(options);
+  });
+
+verifyCmd
+  .command('check')
+  .description('Validate a receipt against the current worktree and optional trusted public key')
+  .requiredOption('--receipt <path>', 'Receipt JSON file')
+  .option('--spec-dir <path>', 'Explicit artifact root')
+  .option('--cwd <path>', 'Git worktree root')
+  .option('--public-key <path>', 'Trusted external Ed25519 public key file')
+  .option('--require-trusted', 'Reject receipts without a signature from the supplied trusted key')
+  .action(async options => {
+    const { default: verifyCommand } = await import('./commands/verify.js');
+    await verifyCommand('check', options);
   });
 
 program
@@ -339,7 +657,7 @@ program
   .command('tasks')
   .description('Analyse task file ownership and output safe parallel execution batches')
   .requiredOption('--spec-dir <path>', 'Path to spec directory')
-  .option('--validate', 'Conflict-check only; exit 1 if conflicts found')
+  .option('--validate', 'Validate dependencies and file ownership; exit 1 if invalid')
   .action(async (options) => {
     const { default: tasksCommand } = await import('./commands/tasks.js');
     await tasksCommand(options);

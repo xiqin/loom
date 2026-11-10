@@ -5,7 +5,7 @@
   "description": "模型选择策略定义 — 驱动 generate-model-selection.mjs 生成 SKILL.md 中的模型选择章节",
   "version": 1,
   "sectionTitle": "模型选择策略",
-  "intro": "使用最强大的模型来处理每个角色，以节省成本并提高效率：",
+  "intro": "以下为未经本项目真实任务集校准的启发式候选，不承诺固定成本或成功率。实际选择须符合可用模型、预算、任务风险和后续评测结果，不按角色数强制分配模型：",
   "tiers": [
     {
       "id": "mechanical",

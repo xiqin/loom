@@ -91,7 +91,18 @@ const writeStageHandoff = (engine, stage, artifacts = []) => {
   ensureStageArtifacts(engine.specDir, stage);
   engine.store.writeStageHandoff(stage, { status: 'done', summary: `${stage} complete`, artifacts });
 };
-const writePassingReport = (dir, file, command = 'npm test', coverage = '') => {
+const writeMappedTask = dir => write(dir, 'tasks/T1.md', `---
+owns: [src/example.js]
+reads: []
+depends_on: []
+requirements: [REQ-001]
+behavior_ids: [REQ-001-B01]
+complexity: low
+---
+# Task 1
+Implement REQ-001-B01.
+`);
+const writePassingReport = (dir, file, command = 'npm test', coverage = requirementIdsFromSpec(dir).join(', ')) => {
   mkdirSync(join(dir, 'evidence'), { recursive: true });
   const evidenceName = `${file}.log`;
   const log = `${command}: passed\n`;
@@ -112,7 +123,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     expect(engine.currentStage()).toBe('brainstorming');
 
     // brainstorming → detail-expansion
-    write(specDir, 'spec.md', '# Spec\nComplete requirement.');
+    write(specDir, 'spec.md', '# Spec\nREQ-001: complete requirement.');
     writeRequirements(specDir);
     writeStageHandoff(engine, 'brainstorming', ['spec.md', 'requirements.json']);
     expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'detail-expansion' });
@@ -124,7 +135,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     // planning → analyze-artifacts (gate)
     writePlan(specDir);
     mkdirSync(join(specDir, 'tasks'), { recursive: true });
-    write(specDir, 'tasks/T1.md', 'task one');
+    writeMappedTask(specDir);
     writeTraceability(specDir);
     writeStageHandoff(engine, 'planning', ['plan.md', 'tasks/', 'traceability.json']);
     expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'analyze-artifacts' });
@@ -181,7 +192,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     const { root, specDir } = setupRealProject();
     const engine = new PipelineEngine(root, specDir);
     engine.initialize('feature');
-    write(specDir, 'spec.md', '# Spec');
+    write(specDir, 'spec.md', '# Spec\nREQ-001: complete requirement.');
     writeRequirements(specDir);
     writeStageHandoff(engine, 'brainstorming', ['spec.md', 'requirements.json']);
     engine.advance({ compressionConfirmed: true });
@@ -189,7 +200,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     engine.advance({ compressionConfirmed: true });
     writePlan(specDir);
     mkdirSync(join(specDir, 'tasks'), { recursive: true });
-    write(specDir, 'tasks/T1.md', 't');
+    writeMappedTask(specDir);
     writeStageHandoff(engine, 'planning', ['plan.md', 'tasks/']);
     engine.advance({ compressionConfirmed: true });
     writeStageHandoff(engine, 'analyze-artifacts');
@@ -222,7 +233,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     const { root, specDir } = setupRealProject();
     const engine = new PipelineEngine(root, specDir);
     engine.initialize('feature');
-    write(specDir, 'spec.md', '# Spec');
+    write(specDir, 'spec.md', '# Spec\nREQ-001: complete requirement.');
     writeRequirements(specDir);
     writeStageHandoff(engine, 'brainstorming', ['spec.md', 'requirements.json']);
     engine.advance({ compressionConfirmed: true });
@@ -230,7 +241,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     engine.advance({ compressionConfirmed: true });
     writePlan(specDir);
     mkdirSync(join(specDir, 'tasks'), { recursive: true });
-    write(specDir, 'tasks/T1.md', 't');
+    writeMappedTask(specDir);
     writeStageHandoff(engine, 'planning', ['plan.md', 'tasks/']);
     engine.advance({ compressionConfirmed: true });
     writeStageHandoff(engine, 'analyze-artifacts');
@@ -264,7 +275,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     const { root, specDir } = setupRealProject();
     const engine = new PipelineEngine(root, specDir);
     engine.initialize('feature');
-    write(specDir, 'spec.md', '# Spec');
+    write(specDir, 'spec.md', '# Spec\nREQ-001: complete requirement.');
     writeRequirements(specDir);
     writeStageHandoff(engine, 'brainstorming', ['spec.md', 'requirements.json']);
     engine.advance({ compressionConfirmed: true });
@@ -272,7 +283,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     engine.advance({ compressionConfirmed: true });
     writePlan(specDir);
     mkdirSync(join(specDir, 'tasks'), { recursive: true });
-    write(specDir, 'tasks/T1.md', 't');
+    writeMappedTask(specDir);
     writeStageHandoff(engine, 'planning', ['plan.md', 'tasks/']);
     engine.advance({ compressionConfirmed: true });
     writeStageHandoff(engine, 'analyze-artifacts');
@@ -571,11 +582,7 @@ behavior_ids: [REQ-001-B01]
     const engine = new PipelineEngine(root, specDir);
     engine.initialize('feature');
     write(specDir, 'spec.md', '# Spec\nREQ-001: first behavior');
-    write(specDir, 'requirements.json', JSON.stringify({
-      requirements: [
-        { id: 'REQ-001', status: 'passing', acceptance: ['first behavior'] }
-      ]
-    }, null, 2));
+    writeRequirements(specDir);
     writeStageHandoff(engine, 'brainstorming', ['spec.md', 'requirements.json']);
     engine.advance({ compressionConfirmed: true });
     writeStageHandoff(engine, 'detail-expansion', ['requirements.json']);
@@ -584,15 +591,10 @@ behavior_ids: [REQ-001-B01]
     mkdirSync(join(specDir, 'tasks'), { recursive: true });
     write(specDir, 'tasks/T1.md', `---
 requirements: [REQ-001]
+behavior_ids: [REQ-001-B01]
 ---
 # Task 1`);
-    writeTraceability(specDir, {
-      'REQ-001': {
-        tasks: ['T1'],
-        tests: ['tests/missing.test.js'],
-        evidence: ['evidence/missing.log']
-      }
-    });
+    writeTraceability(specDir);
     writeStageHandoff(engine, 'planning', ['plan.md', 'tasks/']);
     engine.advance({ compressionConfirmed: true });
     writeStageHandoff(engine, 'analyze-artifacts');
@@ -607,6 +609,16 @@ requirements: [REQ-001]
     writeStageHandoff(engine, 'converge');
     expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'verification' });
 
+    writeTraceability(specDir, {
+      'REQ-001': {
+        tasks: ['T1'],
+        tests: ['tests/missing.test.js'],
+        evidence: ['evidence/missing.log'],
+        behaviors: {
+          'REQ-001-B01': { tasks: ['T1'], tests: ['tests/missing.test.js'], evidence: ['evidence/missing.log'] }
+        }
+      }
+    });
     writePassingReport(specDir, 'verify-report.md', 'npm run build', 'Covered: REQ-001');
     writeStageHandoff(engine, 'verification', ['verify-report.md', 'traceability.json']);
     const blocked = engine.advance({ compressionConfirmed: true });

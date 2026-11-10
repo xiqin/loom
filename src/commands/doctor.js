@@ -1,8 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
+  readFileSync, statSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getUserAdapter, USER_TOOL_IDS } from '../core/installer.js';
 import { getAdapterContract } from '../generated/tooling.js';
 
@@ -12,27 +15,39 @@ const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf-8')
 
 /**
  * subagent-context.md 是 init-project 时冻结渲染的，constitution 之后变更不会自动同步。
- * 比较两者 mtime：宪章更新 → 提示重新生成，防止 subagent 拿到过期红线/约束。
+ * 优先核对嵌入散列，旧版回退到 mtime；缺少可读参照时不能确认上下文新鲜。
  */
 export function checkSubagentContextStale(loomDir) {
   const ctxPath = join(loomDir, 'contexts', 'subagent-context.md');
-  if (!existsSync(ctxPath)) return { exists: false };
+  const context = readDoctorTextFile(ctxPath);
+  if (context.status === 'missing') return { exists: false };
+  if (context.status !== 'ok') return { ...context, stale: null };
   const constPath = join(loomDir, 'rules', 'constitution.md');
-  if (!existsSync(constPath)) return { exists: true, stale: false };
-  const context = readFileSync(ctxPath, 'utf-8');
-  const recorded = context.match(/constitution-sha256:\s*([a-f0-9]{64})/i)?.[1]?.toLowerCase();
-  if (recorded) {
-    const actual = createHash('sha256').update(readFileSync(constPath, 'utf-8')).digest('hex');
-    return { exists: true, stale: recorded !== actual };
+  const constitution = readDoctorTextFile(constPath);
+  if (constitution.status !== 'ok') {
+    return {
+      exists: true, stale: null, status: 'unavailable', path: ctxPath,
+      reason: `constitution_${constitution.status}`,
+    };
   }
-  const stale = statSync(constPath).mtimeMs > statSync(ctxPath).mtimeMs;
-  return { exists: true, stale };
+  try {
+    const recorded = context.content.match(/constitution-sha256:\s*([a-f0-9]{64})/i)?.[1]?.toLowerCase();
+    if (recorded) {
+      const actual = createHash('sha256').update(constitution.content).digest('hex');
+      return { exists: true, stale: recorded !== actual };
+    }
+    const stale = statSync(constPath).mtimeMs > statSync(ctxPath).mtimeMs;
+    return { exists: true, stale };
+  } catch {
+    return { exists: null, stale: null, status: 'error', path: ctxPath };
+  }
 }
 
 export default async function doctor(options = {}) {
   const report = await buildDoctorReport(options);
   if (options.fixPlan) {
     report.fixPlan = writeDoctorFixPlan(report, options);
+    if (report.fixPlan.status === 'error') process.exitCode = 1;
   }
 
   if (options.json) {
@@ -45,11 +60,92 @@ export default async function doctor(options = {}) {
 }
 
 function writeDoctorFixPlan(report, options = {}) {
-  const outPath = resolveOutputPath(report.project.root, options.fixPlanOut || '.loom/doctor/fix-plan.json');
   const plan = buildDoctorFixPlan(report);
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, `${JSON.stringify(plan, null, 2)}\n`);
-  return { path: outPath, ...plan };
+  let outPath = options.fixPlanOut ?? '.loom/doctor/fix-plan.json';
+  let descriptor;
+  let ownedTemporary;
+  let failure;
+  let cleanupFailure;
+  let published = false;
+  try {
+    if (typeof outPath !== 'string' || !outPath.trim() || outPath.includes('\0')) {
+      throw Object.assign(new Error('Invalid output path'), { code: 'EINVAL' });
+    }
+    outPath = resolveOutputPath(report.project.root, outPath);
+    const content = `${JSON.stringify(plan, null, 2)}\n`;
+    if (lstatSync(outPath, { throwIfNoEntry: false })) {
+      throw Object.assign(new Error('Output already exists'), { code: 'EEXIST' });
+    }
+    try {
+      mkdirSync(dirname(outPath), { recursive: true });
+    } catch (error) {
+      throw Object.assign(error, {
+        doctorPlanMessage: '无法创建输出目录，请检查父路径是否为目录及访问权限。',
+      });
+    }
+    const temporary = join(dirname(outPath), `.loom-doctor-${randomUUID()}.tmp`);
+    descriptor = openSync(temporary, 'wx', 0o600);
+    ownedTemporary = temporary;
+    writeFileSync(descriptor, content);
+    closeSync(descriptor);
+    descriptor = undefined;
+    // Publish complete bytes without replacing a competing destination.
+    linkSync(temporary, outPath);
+    published = true;
+  } catch (error) {
+    failure = error;
+  } finally {
+    cleanupFailure = cleanupDoctorPlanWrite(descriptor, ownedTemporary);
+  }
+  if (failure || cleanupFailure) {
+    const result = {
+      path: outPath,
+      status: 'error',
+      published,
+      error: doctorPlanWriteError(failure || cleanupFailure, published),
+    };
+    if (cleanupFailure) {
+      result.cleanup = { path: ownedTemporary, error: doctorPlanWriteError(cleanupFailure, false) };
+    }
+    return result;
+  }
+  return { path: outPath, status: 'written', ...plan };
+}
+
+function cleanupDoctorPlanWrite(descriptor, temporary) {
+  let failure;
+  try {
+    if (descriptor !== undefined) closeSync(descriptor);
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    if (temporary) unlinkSync(temporary);
+  } catch (error) {
+    failure ??= error;
+  }
+  return failure;
+}
+
+function doctorPlanWriteError(error, published) {
+  const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
+  const messages = {
+    EEXIST: '目标已存在，请选择新的输出文件；未覆盖原文件。',
+    EISDIR: '输出路径是目录，请选择新的输出文件。',
+    ENOTDIR: '输出路径的父级不是目录，请检查路径。',
+    EACCES: '没有权限写入输出位置。',
+    EPERM: '输出位置不允许此操作，请检查权限和文件系统支持。',
+    ENOSPC: '输出位置空间不足。',
+    EINVAL: '输出路径无效，请使用非空且不包含空字符的文件路径。',
+    ENOTSUP: '输出文件系统不支持安全发布修复计划。',
+    EXDEV: '输出文件系统不支持同目录安全发布。',
+  };
+  return {
+    code,
+    message: published
+      ? '修复计划已完整保存，但临时资源清理失败，请人工检查。'
+      : error?.doctorPlanMessage || messages[code] || '无法保存修复计划，请检查输出路径、权限和文件系统支持。',
+  };
 }
 
 function buildDoctorFixPlan(report) {
@@ -130,6 +226,7 @@ function buildDoctorFixPlan(report) {
         reason: 'Project MEMORY.md is missing.',
       });
     }
+    actions.push(...buildProjectFileReviewActions(health));
     if (health.subagentContext?.status === 'warning') {
       actions.push({
         id: 'refresh-subagent-context',
@@ -179,6 +276,31 @@ function buildDoctorFixPlan(report) {
     },
     actions,
   };
+}
+
+function buildProjectFileReviewActions(health) {
+  const actions = [];
+  for (const [id, file] of [
+    ['constitution', health.constitution], ['subagent-context', health.subagentContext],
+    ['workflow', health.workflow], ['memory', health.memory],
+  ]) {
+    if (['invalid', 'error', 'unavailable'].includes(file?.status)) {
+      actions.push({
+        id: `review-${id}-file`,
+        title: `检查 ${id} 文件路径`,
+        category: 'project-health',
+        status: 'manual-review',
+        risk: 'low',
+        target: file.path,
+        reason: file.status === 'unavailable'
+          ? '缺少可用宪章，无法判断上下文是否过期；请人工检查，不自动重新生成。'
+          : file.status === 'invalid'
+            ? '路径不是普通文件；请人工检查，不自动覆盖。'
+            : '无法读取或检查文件；请检查路径和访问权限。',
+      });
+    }
+  }
+  return actions;
 }
 
 function resolveOutputPath(cwd, path) {
@@ -294,15 +416,13 @@ function printDoctorReport(report) {
   const constitution = project.health.constitution;
   if (constitution.status === 'warning') {
     console.log(`    constitution: ⚠  ${constitution.placeholders.length} unrendered placeholder(s): ${constitution.placeholders.join(', ')}`);
-  } else if (constitution.status === 'ok') {
-    console.log(`    constitution: ✓`);
   } else {
-    console.log(`    constitution: ✗ missing`);
+    console.log(`    constitution: ${formatFileStatus(constitution)}`);
   }
 
-  console.log(`    workflow.yaml: ${project.health.workflow.status === 'ok' ? '✓' : '✗ missing'}`);
+  console.log(`    workflow.yaml: ${formatFileStatus(project.health.workflow)}`);
 
-  console.log(`    MEMORY.md:     ${project.health.memory.status === 'ok' ? '✓' : '✗ missing'}`);
+  console.log(`    MEMORY.md:     ${formatFileStatus(project.health.memory)}`);
 
   if (project.health.index.status === 'ok') {
     console.log(`    index:         ✓ codegraph backend (.codegraph/) — sync: loom index`);
@@ -310,14 +430,7 @@ function printDoctorReport(report) {
     console.log(`    index:         – codegraph not configured; index update skipped`);
   }
 
-  const sub = project.health.subagentContext;
-  if (!sub.exists) {
-    console.log(`    subagent-context: – not generated`);
-  } else if (sub.stale) {
-    console.log(`    subagent-context: ⚠  stale (constitution.md newer) — regenerate via /loom-init-project`);
-  } else {
-    console.log(`    subagent-context: ✓`);
-  }
+  console.log(`    subagent-context: ${formatSubagentContextStatus(project.health.subagentContext)}`);
 
   printCompliance(project.compliance);
 
@@ -327,6 +440,11 @@ function printDoctorReport(report) {
 
 function printFixPlanSummary(fixPlan) {
   if (!fixPlan) return;
+  if (fixPlan.status === 'error') {
+    console.error(`  修复计划保存失败：${fixPlan.error.message} (${fixPlan.error.code}, ${JSON.stringify(fixPlan.path)})`);
+    if (fixPlan.cleanup) console.error(`  请检查临时资源：${JSON.stringify(fixPlan.cleanup.path)}`);
+    return;
+  }
   console.log(`  fix plan: ${fixPlan.path} (${fixPlan.summary.total} action(s), not applied)`);
 }
 
@@ -402,26 +520,57 @@ function diagnoseProject(cwd) {
 
 function diagnoseConstitution(loomDir) {
   const path = join(loomDir, 'rules', 'constitution.md');
-  if (!existsSync(path)) return { status: 'missing', path, exists: false, placeholders: [] };
-  const content = readFileSync(path, 'utf-8');
+  const { content, ...file } = readDoctorTextFile(path);
+  if (file.status !== 'ok') return { ...file, placeholders: [] };
   const placeholders = [...new Set(content.match(/\{\{[A-Z_]+\}\}/g) || [])];
   return {
+    ...file,
     status: placeholders.length > 0 ? 'warning' : 'ok',
-    path,
-    exists: true,
     placeholders,
   };
 }
 
+function readDoctorTextFile(path) {
+  const file = diagnoseFile(path);
+  if (file.status !== 'ok') return file;
+  try {
+    return { ...file, content: readFileSync(path, 'utf-8') };
+  } catch {
+    return { status: 'error', path, exists: null };
+  }
+}
+
 function diagnoseFile(path) {
-  return { status: existsSync(path) ? 'ok' : 'missing', path, exists: existsSync(path) };
+  try {
+    const file = statSync(path);
+    return { status: file.isFile() ? 'ok' : 'invalid', path, exists: true };
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      return { status: 'missing', path, exists: false };
+    }
+    return { status: 'error', path, exists: null };
+  }
+}
+
+function formatFileStatus(file) {
+  if (file.status === 'ok') return '✓';
+  if (file.status === 'invalid') return '✗ 路径不是普通文件';
+  if (file.status === 'error') return '✗ 无法读取或检查文件';
+  return '✗ missing';
+}
+
+function formatSubagentContextStatus(state) {
+  if (state.status === 'missing') return '– not generated';
+  if (state.status === 'warning') return '⚠  stale (constitution.md changed); regenerate via /loom-init-project';
+  if (state.status === 'unavailable') return '⚠ 无法判断是否过期：宪章缺失或不可用';
+  return formatFileStatus(state);
 }
 
 function diagnoseSubagentContext(loomDir) {
   const state = checkSubagentContextStale(loomDir);
   return {
     ...state,
-    status: !state.exists ? 'missing' : state.stale ? 'warning' : 'ok',
+    status: state.status ?? (!state.exists ? 'missing' : state.stale ? 'warning' : 'ok'),
   };
 }
 
@@ -431,16 +580,10 @@ function countSkillDirs(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory() && existsSync(join(dir, entry.name, 'SKILL.md'))) count++;
     }
-  } catch {}
+  } catch {
+    return count;
+  }
   return count;
-}
-
-function checkCursorMdc(adapter) {
-  try {
-    const rulesDir = adapter.getRulesDir();
-    if (!rulesDir || !existsSync(rulesDir)) return false;
-    return readdirSync(rulesDir).some(f => f.startsWith('loom-') && f.endsWith('.mdc'));
-  } catch { return false; }
 }
 
 export function getAdapterContractDiagnostics(tool, adapter, options = {}) {
@@ -542,21 +685,11 @@ function printContractDiagnostics(diagnostics) {
     }
   }
 
-  if (contract.configSurfaces?.length > 0) {
-    console.log(`    config surfaces: ${contract.configSurfaces.join(', ')}`);
-  }
-  if (contract.managedArtifacts?.length > 0) {
-    console.log(`    managed artifacts: ${contract.managedArtifacts.join(', ')}`);
-  }
-  if (contract.mcpServers?.length > 0) {
-    console.log(`    mcp servers: ${contract.mcpServers.map(formatMcpServer).join('; ')}`);
-  }
-  if (contract.directoryLayout?.length > 0) {
-    console.log(`    directory layout: ${contract.directoryLayout.map(formatDirectoryLayout).join('; ')}`);
-  }
-  if (contract.hookHandlers?.length > 0) {
-    console.log(`    hook handlers: ${contract.hookHandlers.map(formatHookHandler).join('; ')}`);
-  }
+  printContractItems('config surfaces', contract.configSurfaces);
+  printContractItems('managed artifacts', contract.managedArtifacts);
+  printContractItems('mcp servers', contract.mcpServers?.map(formatMcpServer), '; ');
+  printContractItems('directory layout', contract.directoryLayout?.map(formatDirectoryLayout), '; ');
+  printContractItems('hook handlers', contract.hookHandlers?.map(formatHookHandler), '; ');
   const permissions = formatPermissions(contract.permissions);
   if (permissions) {
     console.log(`    permissions: ${permissions}`);
@@ -578,6 +711,10 @@ function printContractDiagnostics(diagnostics) {
       console.log(`    version probe: ⚠ ${command} unavailable — ${version.message}`);
     }
   }
+}
+
+function printContractItems(label, items, separator = ', ') {
+  if (items?.length > 0) console.log(`    ${label}: ${items.join(separator)}`);
 }
 
 function formatMcpServer(server) {

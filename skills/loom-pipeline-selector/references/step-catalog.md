@@ -17,7 +17,7 @@
 - requires: `spec.md`, `requirements.json`
 - outputs: `requirements.json`, `handoffs/detail-expansion.json`
 - validators: `detail-expansion-pass`
-- **mandatory**: true（有 spec/requirements.json 时不可跳过）
+- **mandatory_for**: structured；已有文件不自动升级 standard/lightweight
 - 跳过条件: 无 spec/requirements.json（如纯配置类 quickfix/chore）
 - 作用: 按 15 固定维度把 `requirements.json` 中的 REQ 展开为可独立验证的 Behavior Obligation，补齐 `test_plan` 与 `applicability`；requires-clarification 残留时阻断
 
@@ -33,7 +33,7 @@
 - requires: `spec.md`, `requirements.json`, `plan.md`, `tasks/`, `traceability.json`
 - outputs: `handoffs/analyze-artifacts.json`（`artifact-analysis.json` 由 validator 生成，不要求 advance 前预先存在）
 - validators: `artifact-analysis-pass`
-- **mandatory**: true（有 spec/requirements.json 时不可跳过）
+- **mandatory_for**: structured；已有文件不自动升级 standard/lightweight
 - 跳过条件: 无 spec/requirements.json 的轻量流程
 - 作用: planning 后审批前跨产物一致性只读分析（15 项维度），输出 `artifact-analysis.json`，blocker findings 阻断 approved gate
 
@@ -56,9 +56,9 @@
 - requires: `spec.md`, `requirements.json`, `plan.md`, `tasks/`, `traceability.json`, `test-report.md`
 - outputs: `handoffs/converge.json`（`convergence-report.json` 由 validator 生成；`findings/` 仅在触发 omission-hunter 时产生）
 - validators: `convergence-pass`
-- **mandatory**: true（有 spec/requirements.json 时不可跳过）
+- **mandatory_for**: structured；已有文件不自动升级 standard/lightweight
 - 跳过条件: 无 spec/requirements.json 的轻量流程
-- 作用: executing 后 verification 前对照意图清单，把 missing/partial/contradicts 生成新 task 回流 executing，直到收敛；内部可触发 `loom-omission-hunter` 做对抗式审查
+- 作用: 运行时 validator 检查引用完整性，输出 mapped 而非语义 covered；缺失引用会阻断或回流。语义遗漏与 `loom-omission-hunter` 审查须明确另行执行，不能仅凭该报告称行为已验证或新任务已自动生成
 
 ### omission-hunter（converge 内部调用，非独立 pipeline step）
 - skill: `loom-omission-hunter`
@@ -131,5 +131,5 @@ synced
 | `artifact-analysis-pass` | analyze-artifacts | 跨产物一致性 15 项检查，blocker=0 |
 | `task-state-closure` | executing | 每个 tasks/Tn.md 有对应 task-states/Tn.state.json 且 status=done |
 | `requirement-task-closure` | executing | spec.md 每个 REQ-xxx 至少出现在一个 task 的 frontmatter |
-| `convergence-pass` | converge | 意图清单收敛，missing/partial 的 behavior 已补齐 tests/evidence |
+| `convergence-pass` | converge | tests/evidence 引用完整，mapped 不代表语义覆盖 |
 | `verification-artifacts` | verification | 测试报告/证据/REQ 覆盖一致 |

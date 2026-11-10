@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "purpose": "External maintenance review with code citations; not an automatic acceptance threshold.",
+  "dimensions": [
+    {
+      "id": "naming",
+      "question": "Do names communicate domain roles and distinguish related concepts?"
+    },
+    {
+      "id": "responsibility",
+      "question": "Are responsibilities local and cohesive, with an obvious modification point?"
+    },
+    {
+      "id": "control_flow",
+      "question": "Can the reviewer explain normal, boundary and failure paths without guessing?"
+    },
+    {
+      "id": "abstraction",
+      "question": "Does each abstraction remove real complexity without speculative extension points?"
+    },
+    {
+      "id": "error_recovery",
+      "question": "Are failure consequences, diagnostics and recovery behavior understandable?"
+    },
+    {
+      "id": "test_readability",
+      "question": "Do persistent tests communicate observable contracts and useful counterexamples?"
+    }
+  ],
+  "anchors": {
+    "1": "Substantial concrete obstacles; cite the obstructing code.",
+    "2": "Several material obstacles; describe the changes needed.",
+    "3": "Understandable with notable local improvements; cite both strengths and weaknesses.",
+    "4": "Clear and locally maintainable with minor issues; identify evidence.",
+    "5": "Exceptionally clear for this task; explain why with concrete code references."
+  },
+  "unknown": "Use null with an explicit reason; never substitute zero.",
+  "follow_up": "Perform the separately stated next modification and add its persistent regression. Wall elapsed is not active effort.",
+  "trust": "Ratings and identity are external declarations until independently authenticated and calibrated."
+}

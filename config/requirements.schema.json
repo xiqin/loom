@@ -3,11 +3,13 @@
   "$id": "https://github.com/xiqin/loom/config/requirements.schema.json",
   "title": "loom Requirements Ledger",
   "description": "结构化需求清单 schema — 从 spec.md 提取的 REQ-xxx 及其 behavior、types、required_categories、acceptance。驱动 brainstorming 生成、planning/verification 校验。",
-  "version": 1,
+  "version": 2,
   "type": "object",
   "required": ["requirements"],
   "additionalProperties": false,
   "properties": {
+    "schema_version": { "type": "integer", "enum": [1, 2] },
+    "sources": { "type": "array", "items": { "$ref": "#/definitions/source" } },
     "requirements": {
       "oneOf": [
         {
@@ -23,13 +25,122 @@
       ]
     }
   },
+  "allOf": [{
+    "if": { "properties": { "schema_version": { "const": 2 } }, "required": ["schema_version"] },
+    "then": {
+      "required": ["sources"],
+      "properties": {
+        "sources": { "type": "array" },
+        "requirements": {
+          "oneOf": [
+            { "type": "array", "items": { "$ref": "#/definitions/withIntent" } },
+            { "type": "object", "additionalProperties": { "$ref": "#/definitions/withIntent" } }
+          ]
+        }
+      }
+    },
+    "else": {
+      "properties": {
+        "sources": false,
+        "requirements": {
+          "oneOf": [
+            { "type": "array", "items": { "type": "object", "properties": { "intent": false } } },
+            { "type": "object", "additionalProperties": { "type": "object", "properties": { "intent": false } } }
+          ]
+        }
+      }
+    }
+  }],
   "definitions": {
+    "withIntent": {
+      "type": "object", "required": ["intent"],
+      "properties": { "intent": { "$ref": "#/definitions/intent" } }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "version", "kind", "artifact", "sha256"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^SRC-\\d{3,}$" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "kind": { "type": "string", "enum": ["user-request", "document", "issue", "repository"] },
+        "artifact": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "locator": { "type": "string", "minLength": 1 }
+      }
+    },
+    "text": { "type": "string", "pattern": "\\S" },
+    "texts": { "type": "array", "items": { "$ref": "#/definitions/text" }, "uniqueItems": true },
+    "sourceRef": {
+      "type": "object", "additionalProperties": false, "required": ["id", "version", "quote"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^SRC-\\d{3,}$" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "quote": { "$ref": "#/definitions/text" }
+      }
+    },
+    "decision": {
+      "type": "object", "additionalProperties": false, "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["proposed", "approved", "rejected"] },
+        "actor": { "$ref": "#/definitions/text" },
+        "reason": { "$ref": "#/definitions/text" }
+      }
+    },
+    "example": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "given", "when", "then"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["positive", "negative", "boundary"] },
+        "given": { "$ref": "#/definitions/text" },
+        "when": { "$ref": "#/definitions/text" },
+        "then": { "$ref": "#/definitions/text" }
+      }
+    },
+    "assumption": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "description", "critical", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^ASM-\\d{3,}$" },
+        "description": { "$ref": "#/definitions/text" },
+        "critical": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["proposed", "accepted", "rejected"] },
+        "actor": { "$ref": "#/definitions/text" },
+        "reason": { "$ref": "#/definitions/text" }
+      }
+    },
+    "question": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "description", "critical", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^Q-\\d{3,}$" },
+        "description": { "$ref": "#/definitions/text" },
+        "critical": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "actor": { "$ref": "#/definitions/text" },
+        "answer": { "$ref": "#/definitions/text" }
+      }
+    },
+    "intent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["origin", "source_refs", "decision", "examples", "non_goals", "invariants", "assumptions", "questions"],
+      "properties": {
+        "origin": { "type": "string", "enum": ["explicit", "inferred"] },
+        "source_refs": { "type": "array", "items": { "$ref": "#/definitions/sourceRef" }, "uniqueItems": true },
+        "rationale": { "$ref": "#/definitions/text" },
+        "decision": { "$ref": "#/definitions/decision" },
+        "examples": { "type": "array", "items": { "$ref": "#/definitions/example" } },
+        "non_goals": { "$ref": "#/definitions/texts" },
+        "invariants": { "$ref": "#/definitions/texts" },
+        "assumptions": { "type": "array", "items": { "$ref": "#/definitions/assumption" } },
+        "questions": { "type": "array", "items": { "$ref": "#/definitions/question" } }
+      }
+    },
     "requirement": {
       "type": "object",
       "required": ["id", "status", "acceptance", "behaviors"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^REQ-\\d{3,}$" },
+        "intent": { "$ref": "#/definitions/intent" },
         "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
         "types": { "type": "array", "items": { "type": "string" } },
         "required_categories": {
@@ -45,6 +156,7 @@
       "required": ["status", "acceptance", "behaviors"],
       "additionalProperties": false,
       "properties": {
+        "intent": { "$ref": "#/definitions/intent" },
         "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
         "types": { "type": "array", "items": { "type": "string" } },
         "required_categories": {
@@ -64,7 +176,20 @@
         "category": { "type": "string", "enum": ["happy-path", "boundary", "invalid-input", "authorization", "state-transition", "idempotency", "concurrency", "atomicity", "external-failure", "compatibility", "security", "performance", "observability", "recovery", "forbidden-behavior"] },
         "description": { "type": "string", "minLength": 1 },
         "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
-        "acceptance": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+        "acceptance": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "test_plan": { "$ref": "#/definitions/testPlan" },
+        "applicability": { "type": "string", "enum": ["applicable", "not-applicable", "requires-clarification"] }
+      }
+    },
+    "testPlan": {
+      "type": "object",
+      "required": ["strategy", "inputs", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "strategy": { "type": "string", "minLength": 1 },
+        "inputs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "expected": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "coverage_target": { "type": "string" }
       }
     }
   }

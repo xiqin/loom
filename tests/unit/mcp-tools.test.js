@@ -872,7 +872,8 @@ describe('loom_validate_plan / loom_detail_expansion_check / loom_analyze_artifa
 
     expect(r.ok).toBe(true);
     expect(r.report.status).toBe('converged');
-    expect(r.report.coverage.behavior_coverage).toBe('100%');
+    expect(r.report.coverage.reference_coverage).toBe('100%');
+    expect(r.report.semantic_verification).toBe('not_performed');
   });
 
   it('exposes worktree_root on converge, omission hunt and advance schemas', () => {

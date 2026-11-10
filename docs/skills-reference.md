@@ -25,7 +25,7 @@ description: loom 全部技能快速参考
 
 ### subagent-driven-development
 
-- **用途**：Subagent 隔离派发
+- **用途**：主执行者编码与证据闭环；独立任务确有收益时才选择可用的隔离派发
 - **触发**：plan.md 已存在，git worktree 已创建
 - **输出**：源码 + 测试报告
 - **下一步**：index-update
