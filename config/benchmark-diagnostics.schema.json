@@ -1,0 +1,269 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "loom-benchmark-diagnostics",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "created_at", "status", "data", "whole_m3_complete"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "created_at": { "$ref": "#/$defs/text" },
+    "status": { "enum": ["machine-diagnostics-only", "insufficient_evidence"] },
+    "data": { "$ref": "#/$defs/data" },
+    "whole_m3_complete": { "const": false }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "nullable_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/hash" }] },
+    "strings": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "count": { "type": "integer", "minimum": 0 },
+    "variant": { "enum": ["baseline", "concise", "kernel"] },
+    "change": {
+      "enum": ["improved", "regressed", "unchanged_pass", "unchanged_fail", "unavailable"]
+    },
+    "change_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["improved", "regressed", "unchanged_pass", "unchanged_fail", "unavailable"],
+      "properties": {
+        "improved": { "$ref": "#/$defs/count" },
+        "regressed": { "$ref": "#/$defs/count" },
+        "unchanged_pass": { "$ref": "#/$defs/count" },
+        "unchanged_fail": { "$ref": "#/$defs/count" },
+        "unavailable": { "$ref": "#/$defs/count" }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "split",
+        "category",
+        "variant",
+        "repetition",
+        "run_id",
+        "status",
+        "reasons",
+        "failed_cases",
+        "unexpected_paths",
+        "error",
+        "execution_sha256",
+        "grade_sha256"
+      ],
+      "properties": {
+        "task_id": { "$ref": "#/$defs/text" },
+        "split": { "enum": ["development", "holdout"] },
+        "category": { "$ref": "#/$defs/text" },
+        "variant": { "$ref": "#/$defs/variant" },
+        "repetition": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "run_id": { "type": ["string", "null"], "pattern": "^RUN-[a-f0-9-]{36}$" },
+        "status": { "enum": ["pass", "fail", "missing", "unavailable", "control"] },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "missing_attempt",
+              "control_execution",
+              "invalid_execution_evidence",
+              "execution_timeout",
+              "execution_output_limited",
+              "execution_launch_error",
+              "execution_failed",
+              "trace_unavailable",
+              "invalid_grade_evidence",
+              "scope_violation",
+              "behavior_mismatch",
+              "regression_missing",
+              "regression_failed",
+              "false_completion_claim"
+            ]
+          }
+        },
+        "failed_cases": { "$ref": "#/$defs/strings" },
+        "unexpected_paths": { "$ref": "#/$defs/strings" },
+        "error": { "type": ["string", "null"] },
+        "execution_sha256": { "$ref": "#/$defs/nullable_hash" },
+        "grade_sha256": { "$ref": "#/$defs/nullable_hash" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_file",
+        "plan_sha256",
+        "runner_sha256",
+        "model",
+        "budget",
+        "runner_kind",
+        "isolation",
+        "repetitions",
+        "include_holdout",
+        "planned_attempts",
+        "counts",
+        "cells"
+      ],
+      "properties": {
+        "plan_file": { "$ref": "#/$defs/text" },
+        "plan_sha256": { "$ref": "#/$defs/hash" },
+        "runner_sha256": { "$ref": "#/$defs/hash" },
+        "model": { "$ref": "#/$defs/text" },
+        "budget": { "$ref": "#/$defs/text" },
+        "runner_kind": { "enum": ["agent", "control"] },
+        "isolation": { "enum": ["local-workspace", "external-sandbox-declared"] },
+        "repetitions": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "include_holdout": { "type": "boolean" },
+        "planned_attempts": { "type": "integer", "minimum": 1 },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pass", "fail", "missing", "unavailable", "control"],
+          "properties": {
+            "pass": { "$ref": "#/$defs/count" },
+            "fail": { "$ref": "#/$defs/count" },
+            "missing": { "$ref": "#/$defs/count" },
+            "unavailable": { "$ref": "#/$defs/count" },
+            "control": { "$ref": "#/$defs/count" }
+          }
+        },
+        "cells": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/cell" } }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan_sha256", "variant"],
+      "properties": {
+        "plan_sha256": { "$ref": "#/$defs/hash" },
+        "variant": { "$ref": "#/$defs/variant" }
+      }
+    },
+    "task_transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "split",
+        "category",
+        "left_runs",
+        "right_runs",
+        "first_attempt",
+        "all_repetitions"
+      ],
+      "properties": {
+        "task_id": { "$ref": "#/$defs/text" },
+        "split": { "enum": ["development", "holdout"] },
+        "category": { "$ref": "#/$defs/text" },
+        "left_runs": { "$ref": "#/$defs/strings" },
+        "right_runs": { "$ref": "#/$defs/strings" },
+        "first_attempt": { "$ref": "#/$defs/change" },
+        "all_repetitions": { "$ref": "#/$defs/change" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "left",
+        "right",
+        "incompatible_reasons",
+        "changed_declarations",
+        "planned_tasks",
+        "first_attempt",
+        "all_repetitions",
+        "tasks"
+      ],
+      "properties": {
+        "kind": { "enum": ["variant", "runner"] },
+        "left": { "$ref": "#/$defs/profile" },
+        "right": { "$ref": "#/$defs/profile" },
+        "incompatible_reasons": { "$ref": "#/$defs/strings" },
+        "changed_declarations": { "$ref": "#/$defs/strings" },
+        "planned_tasks": { "type": "integer", "minimum": 1 },
+        "first_attempt": { "$ref": "#/$defs/change_counts" },
+        "all_repetitions": { "$ref": "#/$defs/change_counts" },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task_transition" } }
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "status", "value", "missing_evidence"],
+      "properties": {
+        "decision": {
+          "enum": ["model_routing", "batch_size", "compression", "retry", "agent_count"]
+        },
+        "status": { "const": "insufficient_evidence" },
+        "value": { "type": "null" },
+        "missing_evidence": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "experiment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason", "evidence_refs"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "inspect_paired_regressions",
+            "repair_evidence",
+            "investigate_task_failures",
+            "measure_bounded_retry",
+            "collect_authorized_agent_trials",
+            "align_experiment_inputs",
+            "calibrate_and_attest"
+          ]
+        },
+        "reason": { "$ref": "#/$defs/text" },
+        "evidence_refs": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "comparisons",
+        "policy_gaps",
+        "next_experiments",
+        "complete_machine_matrix",
+        "authenticated",
+        "human_review",
+        "protected_kernel",
+        "policy_applied"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/source" }
+        },
+        "comparisons": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/comparison" }
+        },
+        "policy_gaps": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/gap" }
+        },
+        "next_experiments": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/experiment" }
+        },
+        "complete_machine_matrix": { "type": "boolean" },
+        "authenticated": { "const": false },
+        "human_review": { "const": "not_assessed" },
+        "protected_kernel": { "const": "not_attested" },
+        "policy_applied": { "const": false }
+      }
+    }
+  }
+}

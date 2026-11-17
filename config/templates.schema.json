@@ -52,14 +52,19 @@
       "optionalVariables": []
     },
     {
+      "id": "agent-workflow",
+      "sourceFile": "templates/agent-workflow.md",
+      "outputPath": ".loom/contexts/agent-workflow.md",
+      "description": "由短入口按需引用的操作指南；所有初始化角色共用",
+      "requiredVariables": [],
+      "optionalVariables": []
+    },
+    {
       "id": "memory",
       "sourceFile": "templates/memory.md",
       "outputPath": ".loom/memory/MEMORY.md",
       "description": "记忆文件 — 踩坑、偏好、状态、变更记录",
-      "requiredVariables": [
-        "INIT_DATE",
-        "TECH_STACK_SUMMARY"
-      ],
+      "requiredVariables": ["INIT_DATE", "TECH_STACK_SUMMARY"],
       "optionalVariables": []
     },
     {

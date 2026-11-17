@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "loom-benchmark-session",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "stream_sha256",
+    "export_sha256",
+    "session_id",
+    "model",
+    "completed_assistant_messages",
+    "native_completion",
+    "stream_status",
+    "transcript_content_verified",
+    "task_verdict",
+    "authenticated",
+    "campaign_attached",
+    "usage",
+    "errors"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "status": { "enum": ["corroborated", "unavailable"] },
+    "stream_sha256": { "$ref": "#/$defs/hash" },
+    "export_sha256": { "$ref": "#/$defs/hash" },
+    "session_id": { "type": ["string", "null"], "minLength": 1 },
+    "model": { "type": ["string", "null"], "minLength": 1 },
+    "completed_assistant_messages": { "type": "integer", "minimum": 0 },
+    "native_completion": { "type": "boolean" },
+    "stream_status": { "enum": ["observed", "unavailable", "not_requested"] },
+    "transcript_content_verified": { "const": false },
+    "task_verdict": { "const": "not_assessed" },
+    "authenticated": { "const": false },
+    "campaign_attached": { "const": false },
+    "usage": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/usage" }] },
+    "errors": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "counter": { "type": ["integer", "null"], "minimum": 0 },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["counters", "reported_cost_usd", "invoice_cost_usd", "counter_semantics"],
+      "properties": {
+        "counters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input", "output", "reasoning", "cache_read", "cache_write"],
+          "properties": {
+            "input": { "$ref": "#/$defs/counter" },
+            "output": { "$ref": "#/$defs/counter" },
+            "reasoning": { "$ref": "#/$defs/counter" },
+            "cache_read": { "$ref": "#/$defs/counter" },
+            "cache_write": { "$ref": "#/$defs/counter" }
+          }
+        },
+        "reported_cost_usd": { "type": ["number", "null"], "minimum": 0 },
+        "invoice_cost_usd": { "type": "null" },
+        "counter_semantics": { "const": "opencode-native-session-export-not-cross-host-normalized" }
+      }
+    }
+  }
+}

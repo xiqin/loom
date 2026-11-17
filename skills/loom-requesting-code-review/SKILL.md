@@ -26,7 +26,7 @@ user-invocable: true
 
 在请求审查前，确保：
 
-- [ ] 所有变更已提交
+- [ ] 变更范围和 fixed point 已明确；允许审查未提交修改，不为发起审查自动提交
 - [ ] 编译通过（BUILD_CMD）
 - [ ] 静态分析通过（VET_CMD）
 - [ ] 所有测试通过（TEST_CMD）

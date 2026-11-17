@@ -56,10 +56,18 @@ export default async function run(options) {
     process.exitCode = 1;
     return;
   }
-  const engine = new PipelineEngine(cwd, absSpecDir, {
-    requirePipelines: requiresTypePipelines,
-    worktreeRoot: options.worktreeRoot || null,
-  });
+  let engine;
+  try {
+    engine = new PipelineEngine(cwd, absSpecDir, {
+      requirePipelines: requiresTypePipelines,
+      worktreeRoot: options.worktreeRoot || null,
+    });
+    engine.store.read();
+  } catch (err) {
+    console.error(`\n  Pipeline configuration error: ${err.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const lock = new SpecLock(absSpecDir);
 
   if (options.verdict) {
@@ -115,6 +123,7 @@ export default async function run(options) {
         return;
       }
       const result = engine.initialize(null, { dynamicSteps: steps });
+      if (!result.ok) throw new Error(result.error);
       const ids = steps.map(s => s.id);
       console.log(`\n  ✓ Pipeline 初始化（dynamic_steps）`);
       console.log(`  Steps: ${ids.join(' → ')}`);
@@ -220,6 +229,7 @@ export default async function run(options) {
       console.log(`  Steps: ${ids.join(' → ')}`);
       console.log(`  Reason: ${selection.reasoning}`);
       const initResult = engine.initialize(null, { dynamicSteps: selection.steps });
+      if (!initResult.ok) throw new Error(initResult.error);
       console.log(`  Stage: ${initResult.state.current_stage}`);
       console.log(`  State: ${absSpecDir}/pipeline.state.json\n`);
       return;
@@ -227,6 +237,7 @@ export default async function run(options) {
 
     const type = options.type || null;
     const result = engine.initialize(type);
+    if (!result.ok) throw new Error(result.error);
     console.log(`\n  ✓ Pipeline initialized: ${result.state.pipeline_type}`);
     console.log(`  Stage: ${result.state.current_stage}`);
     console.log(`  State: ${absSpecDir}/pipeline.state.json\n`);

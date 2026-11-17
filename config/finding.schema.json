@@ -3,7 +3,7 @@
   "$id": "https://github.com/xiqin/loom/config/finding.schema.json",
   "title": "loom Findings",
   "description": "遗漏/冲突/不一致发现 schema — omission-hunter、analyze-artifacts、converge 共用输出格式。每个 finding 指向具体 artifact 与 requirement/behavior。",
-  "version": 1,
+  "version": 2,
   "type": "object",
   "required": ["findings"],
   "additionalProperties": false,
@@ -20,7 +20,7 @@
       "required": ["id", "kind", "severity", "message"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
         "kind": { "type": "string", "enum": ["missing", "partial", "contradicts", "unrequested", "stale", "placeholder", "format"] },
         "severity": { "type": "string", "enum": ["info", "warning", "error", "blocker"] },
         "message": { "type": "string", "minLength": 1 },
@@ -28,6 +28,16 @@
         "behavior_id": { "type": "string", "pattern": "^REQ-\\d{3,}-B\\d{2,}$" },
         "task_id": { "type": "string", "pattern": "^T\\d+$" },
         "artifact": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "resolution": {
+          "type": "object",
+          "required": ["receipt_file", "receipt_sha256"],
+          "additionalProperties": false,
+          "properties": {
+            "receipt_file": { "type": "string", "minLength": 1 },
+            "receipt_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          }
+        },
         "location": {
           "type": "object",
           "additionalProperties": false,
@@ -45,7 +55,17 @@
             "details": { "type": "string" }
           }
         }
-      }
+      },
+      "allOf": [{
+        "if": {
+          "required": ["status"],
+          "properties": { "status": { "const": "resolved" } }
+        },
+        "then": {
+          "required": ["resolution"],
+          "properties": { "resolution": { "type": "object" } }
+        }
+      }]
     }
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { dirname, join } from 'node:path';
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { validateRequirementsFile } from '../../../src/core/requirements.js';
 import { validateTraceabilityFile } from '../../../src/core/traceability.js';
 
@@ -29,6 +29,9 @@ export function runConverge(specDir, round = 1, { worktreeRoot, roots = [] } = {
   for (const ids of Object.values(behaviorIdsByRequirement)) {
     for (const id of ids) allBehaviorIds.push(id);
   }
+  if (allBehaviorIds.length === 0) {
+    return { ok: false, errors: ['Convergence requires at least one behavior'], report: null };
+  }
 
   const traceabilityErrors = [];
   validateTraceabilityFile(specDir, traceabilityErrors, {
@@ -49,10 +52,9 @@ export function runConverge(specDir, round = 1, { worktreeRoot, roots = [] } = {
 
   const classification = {};
   const findings = [];
-  let coveredCount = 0;
+  let mappedCount = 0;
   let missingCount = 0;
   let partialCount = 0;
-  let contradictsCount = 0;
   let unrequestedCount = 0;
 
   for (const behaviorId of allBehaviorIds) {
@@ -77,8 +79,8 @@ export function runConverge(specDir, round = 1, { worktreeRoot, roots = [] } = {
 
     const hasTests = (behaviorEntry.tests || []).length > 0;
     const hasEvidence = (behaviorEntry.evidence || []).length > 0;
-    const testsExist = (behaviorEntry.tests || []).every((ref) => fileExists(specDir, ref, { worktreeRoot, roots }));
-    const evidenceExists = (behaviorEntry.evidence || []).every((ref) => fileExists(specDir, ref, { worktreeRoot, roots }));
+    const testsExist = (behaviorEntry.tests || []).every((ref) => fileHasContent(specDir, ref, { worktreeRoot, roots }));
+    const evidenceExists = (behaviorEntry.evidence || []).every((ref) => fileHasContent(specDir, ref, { worktreeRoot, roots }));
 
     if (!hasTests || !hasEvidence || !testsExist || !evidenceExists) {
       const kind = hasTests || hasEvidence ? 'partial' : 'missing';
@@ -89,15 +91,15 @@ export function runConverge(specDir, round = 1, { worktreeRoot, roots = [] } = {
         id: `F-conv-${findings.length + 1}`,
         kind,
         severity: 'blocker',
-        message: `${behaviorId} has missing or non-existent tests/evidence`,
+        message: `${behaviorId} has missing, empty, or unreadable local tests/evidence`,
         requirement_id: reqId,
         behavior_id: behaviorId,
         artifact: 'traceability.json',
         suggested_fix: { action: 'create_task', details: `add task to implement test/evidence for ${behaviorId}` },
       });
     } else {
-      classification[behaviorId] = 'covered';
-      coveredCount += 1;
+      classification[behaviorId] = 'mapped';
+      mappedCount += 1;
     }
   }
 
@@ -126,14 +128,15 @@ export function runConverge(specDir, round = 1, { worktreeRoot, roots = [] } = {
   const report = {
     stage: 'converge',
     round,
+    assessment_scope: 'reference-integrity',
+    semantic_verification: 'not_performed',
     status: blockerCount === 0 ? 'converged' : 'needs_another_round',
     classification,
     findings,
     coverage: {
-      behavior_coverage: percent(coveredCount, allBehaviorIds.length),
+      reference_coverage: percent(mappedCount, allBehaviorIds.length),
       missing_count: missingCount,
       partial_count: partialCount,
-      contradicts_count: contradictsCount,
       unrequested_count: unrequestedCount,
     },
     blocker_count: blockerCount,
@@ -157,16 +160,24 @@ function percent(part, total) {
   return `${Math.round((part / total) * 100)}%`;
 }
 
-function fileExists(specDir, ref, { worktreeRoot, roots = [] } = {}) {
-  if (!ref || /^(https?:|urn:|sha256:)/.test(ref)) return true;
-  const stripped = ref.replace(/[#:].*$/, '');
-  if (!stripped) return true;
-  if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(stripped) || stripped.startsWith('/')) return existsSync(stripped);
+function fileHasContent(specDir, ref, { worktreeRoot, roots = [] } = {}) {
+  if (typeof ref !== 'string' || !ref.trim() || /^(https?:|urn:|sha256:)/.test(ref)) return false;
+  const stripped = ref.replace(/#.*$/, '').replace(/:\d+(?::\d+)?$/, '');
+  if (!stripped) return false;
   const projectRoot = dirname(dirname(specDir));
   const searchRoots = [specDir, projectRoot, worktreeRoot, ...roots]
     .filter(Boolean)
     .map((root) => root.replace(/[\\/]+$/, ''));
-  return searchRoots.some((root) => existsSync(join(root, stripped)));
+  const candidates = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(stripped)
+    ? [stripped]
+    : searchRoots.map(root => join(root, stripped));
+  return candidates.some(path => {
+    try {
+      return statSync(path).isFile() && readFileSync(path, 'utf8').trim().length > 0;
+    } catch {
+      return false;
+    }
+  });
 }
 
 function normalizeTraceabilityEntries(data) {

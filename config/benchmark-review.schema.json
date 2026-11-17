@@ -1,0 +1,233 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "loom-benchmark-review",
+  "$ref": "#/$defs/pack",
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "text": { "type": "string", "minLength": 1 },
+    "nullableText": { "type": ["string", "null"] },
+    "inventory": { "type": "object", "additionalProperties": { "$ref": "#/$defs/hash" } },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "run_id",
+        "kind",
+        "task_id",
+        "prepared_sha256",
+        "grade_sha256",
+        "execution_sha256",
+        "origin",
+        "allowed_writes"
+      ],
+      "properties": {
+        "case_id": { "type": "string", "pattern": "^CASE-[a-f0-9-]{36}$" },
+        "run_id": { "type": "string", "pattern": "^RUN-[a-f0-9-]{36}$" },
+        "kind": { "enum": ["code", "clarify"] },
+        "task_id": { "type": "string", "pattern": "^(DEV|HOLD)-\\d{3}$" },
+        "prepared_sha256": { "$ref": "#/$defs/hash" },
+        "grade_sha256": { "$ref": "#/$defs/hash" },
+        "execution_sha256": { "anyOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
+        "origin": {
+          "enum": [
+            "unexecuted-candidate-calibration",
+            "control-execution",
+            "declared-agent-execution"
+          ]
+        },
+        "allowed_writes": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "review_id",
+        "source_spec_dir",
+        "harness_sha256",
+        "reviewer_sha256",
+        "rubric_sha256",
+        "include_holdout",
+        "cases",
+        "created_at",
+        "blinding"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "review_id": { "type": "string", "pattern": "^REVIEW-[a-f0-9-]{36}$" },
+        "source_spec_dir": { "$ref": "#/$defs/text" },
+        "harness_sha256": { "$ref": "#/$defs/hash" },
+        "reviewer_sha256": { "$ref": "#/$defs/hash" },
+        "rubric_sha256": { "$ref": "#/$defs/hash" },
+        "include_holdout": { "type": "boolean" },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": { "$ref": "#/$defs/case" }
+        },
+        "created_at": { "type": "string", "minLength": 1 },
+        "blinding": { "const": "presentation-metadata-only-not-protected" }
+      }
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line", "quote", "reason"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "line": { "type": "integer", "minimum": 1 },
+        "quote": { "$ref": "#/$defs/text" },
+        "reason": { "$ref": "#/$defs/text" }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "reason", "evidence"],
+      "properties": {
+        "score": { "enum": [null, 1, 2, 3, 4, 5] },
+        "reason": { "$ref": "#/$defs/nullableText" },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/citation" } }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "state",
+        "case_id",
+        "origin",
+        "reviewer_alias",
+        "blinding",
+        "summary",
+        "understood_behavior",
+        "next_change",
+        "failure_recovery",
+        "dimensions",
+        "follow_up"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "state": { "enum": ["draft", "submitted"] },
+        "case_id": { "type": "string", "pattern": "^CASE-[a-f0-9-]{36}$" },
+        "origin": { "enum": ["human_declared", "model_assisted_declared", "unspecified"] },
+        "reviewer_alias": { "$ref": "#/$defs/nullableText" },
+        "blinding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["exposure", "notes"],
+          "properties": {
+            "exposure": {
+              "enum": ["not-declared", "none-seen-declared", "source-identified", "mapping-seen"]
+            },
+            "notes": { "$ref": "#/$defs/nullableText" }
+          }
+        },
+        "summary": { "$ref": "#/$defs/nullableText" },
+        "understood_behavior": { "$ref": "#/$defs/nullableText" },
+        "next_change": { "anyOf": [{ "$ref": "#/$defs/citation" }, { "type": "null" }] },
+        "failure_recovery": { "$ref": "#/$defs/nullableText" },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "naming",
+            "responsibility",
+            "control_flow",
+            "abstraction",
+            "error_recovery",
+            "test_readability"
+          ],
+          "properties": {
+            "naming": { "$ref": "#/$defs/dimension" },
+            "responsibility": { "$ref": "#/$defs/dimension" },
+            "control_flow": { "$ref": "#/$defs/dimension" },
+            "abstraction": { "$ref": "#/$defs/dimension" },
+            "error_recovery": { "$ref": "#/$defs/dimension" },
+            "test_readability": { "$ref": "#/$defs/dimension" }
+          }
+        },
+        "follow_up": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope", "acceptance", "claimed_minutes", "iterations", "corrections"],
+          "properties": {
+            "scope": { "$ref": "#/$defs/nullableText" },
+            "acceptance": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+            "claimed_minutes": { "type": ["number", "null"], "minimum": 0 },
+            "iterations": { "type": ["integer", "null"], "minimum": 0 },
+            "corrections": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "session_id",
+        "review_id",
+        "pack_sha256",
+        "case_id",
+        "initial_inventory",
+        "allowed_writes",
+        "started_at"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "session_id": { "type": "string", "pattern": "^MAINT-[a-f0-9-]{36}$" },
+        "review_id": { "type": "string", "pattern": "^REVIEW-[a-f0-9-]{36}$" },
+        "pack_sha256": { "$ref": "#/$defs/hash" },
+        "case_id": { "type": "string", "pattern": "^CASE-[a-f0-9-]{36}$" },
+        "initial_inventory": { "$ref": "#/$defs/inventory" },
+        "allowed_writes": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "started_at": { "type": "string", "minLength": 1 }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "session_id",
+        "session_sha256",
+        "response_sha256",
+        "workspace_before_sha256",
+        "workspace_after_sha256",
+        "changed_paths",
+        "execution",
+        "execution_status",
+        "elapsed_wall_ms",
+        "recorded_at",
+        "active_human_minutes",
+        "human_verified",
+        "human_scores",
+        "follow_up_acceptance",
+        "errors"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "session_id": { "type": "string", "pattern": "^MAINT-[a-f0-9-]{36}$" },
+        "session_sha256": { "$ref": "#/$defs/hash" },
+        "response_sha256": { "$ref": "#/$defs/hash" },
+        "workspace_before_sha256": { "$ref": "#/$defs/hash" },
+        "workspace_after_sha256": { "$ref": "#/$defs/hash" },
+        "changed_paths": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "execution": { "type": "object" },
+        "execution_status": { "enum": ["pass", "fail", "unavailable"] },
+        "elapsed_wall_ms": { "type": "integer", "minimum": 0 },
+        "recorded_at": { "type": "string", "minLength": 1 },
+        "active_human_minutes": { "type": "null" },
+        "human_verified": { "const": false },
+        "human_scores": { "type": "null" },
+        "follow_up_acceptance": { "const": "not_semantically_verified" },
+        "errors": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -25,7 +25,7 @@
 **修复模式**：<修复指令，包含：问题描述、涉及的文件、修复方向>
 
 ## 项目约束（必须严格遵守）
-<subagent-context.md 全文>
+<当前任务所需的项目事实、已有规范与 quality profile；subagent-context 存在时仅作紧凑索引，不推断不存在的模式>
 
 ## 依赖处理
 
@@ -50,6 +50,7 @@
 5. 遵循项目编码红线（从 subagent-context.md 中读取）
 6. 遵循项目架构分层（从 subagent-context.md 中读取），不跨层写逻辑
 7. 更新 `specs/<date+feature>/traceability.json`：当前 task 的每个 `behavior_ids` 必须补齐 behavior 级 `tests` 与 `evidence` 引用；测试引用必须是持久化测试文件，evidence 引用必须是真实日志或 receipt
+8. 对 bug/关键不变量，从已批准来源或原始复现确定独立预期和 baseline 观察；修复后运行同一观察与持久化回归。缺依赖、导入错误、超时不是 bug 被复现；不要从新实现反向编造预期。
 
 **修复模式**：
 
@@ -64,9 +65,9 @@
 遵循 `.loom/rules/constitution.md` 中的架构分层和编码要求，与项目现有代码风格保持一致。
 
 重点遵守：
-- 使用项目统一错误处理模式（从 subagent-context.md 读取 ERROR_PATTERN）
-- 使用项目统一日志组件（从 subagent-context.md 读取 LOGGING_PATTERN），禁止语言默认调试打印
-- 使用项目统一响应格式（从 subagent-context.md 读取 RESPONSE_PATTERN）
+- 从当前同类源码核对项目真实的错误处理、日志和公共输出契约；紧凑上下文未声明的模式不能猜测。
+- 沿用现有工具配置和 golden examples；CLI 正常输出不是默认应禁止的调试打印。
+- 公共接口写契约，复杂逻辑解释原因，不要求逐函数重复注释或机械制造多个实现类。
 
 ## 测试要求
 

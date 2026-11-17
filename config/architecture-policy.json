@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "roots": ["src/", "bin/", "hooks/", "scripts/", "skills/"],
+  "forbidden": [
+    { "from": "src/core/", "to": "src/commands/" },
+    { "from": "src/core/", "to": "src/mcp/" },
+    { "from": "src/core/", "to": "src/adapters/" },
+    { "from": "src/core/", "to": "skills/" },
+    { "from": "src/commands/", "to": "src/cli.js" }
+  ],
+  "allowed_edges": [
+    { "from": "src/core/pipeline-engine.js", "to": "skills/loom-verification-before-completion/scripts/verify-artifacts.mjs", "reason": "Existing deterministic skill implementation coupling; extraction remains tracked debt." },
+    { "from": "src/core/pipeline-engine.js", "to": "skills/loom-detail-expansion/scripts/check-detail-expansion.mjs", "reason": "Existing deterministic skill implementation coupling; extraction remains tracked debt." },
+    { "from": "src/core/pipeline-engine.js", "to": "skills/loom-analyze-artifacts/scripts/analyze-artifacts.mjs", "reason": "Existing deterministic skill implementation coupling; extraction remains tracked debt." },
+    { "from": "src/core/pipeline-engine.js", "to": "skills/loom-converge/scripts/converge.mjs", "reason": "Existing deterministic skill implementation coupling; extraction remains tracked debt." }
+  ],
+  "allowed_dynamic": [
+    {
+      "file": "src/core/installer.js",
+      "expression_sha256": "a9c7ff4f880059d0e2641b22b29a580b3a3ffae50de91d8b47c3275a1e3213d4",
+      "reason": "Installer selects a local adapter using ADAPTER_MAP from generated tooling; unknown tool IDs are rejected before loading. Review the generated map and resolution when this expression changes."
+    }
+  ]
+}

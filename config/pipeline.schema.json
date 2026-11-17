@@ -253,7 +253,7 @@
       "step": 6,
       "skill": "loom-subagent-driven-development",
       "command": null,
-      "description": "Subagent 编码执行（隔离派发 + 合并审查 + 增量修复）",
+      "description": "主执行者编码、重构、行为验证与增量修复；按收益选择隔离",
       "allowedTransitions": [
         "converge",
         "failed"
@@ -315,7 +315,7 @@
       "banner": "执行中：loom-subagent-driven-development",
       "subStates": {
         "implementer": {
-          "description": "Subagent 编码实现",
+          "description": "按已确认策略本地实现或隔离实现",
           "statuses": [
             "DONE",
             "DONE_WITH_CONCERNS",
@@ -732,7 +732,7 @@
       "from": "git-worktree",
       "to": "executing",
       "trigger": "worktree_created",
-      "description": "worktree 创建成功，触发 subagent"
+      "description": "worktree 创建成功，进入已确认执行策略，不默认派发 subagent"
     },
     {
       "from": "git-worktree",

@@ -78,7 +78,7 @@ T1 -> T2
 
     const result = validatePlan({ specDir });
     expect(result.ok).toBe(false);
-    expect(result.errors).toContain('tasks/T2.md depends_on unknown task T9');
+    expect(result.errors).toContain('Missing dependency T9 referenced by tasks/T2.md');
     expect(result.errors).toContain('task dependency graph contains a cycle: T1 -> T2 -> T1');
     expect(result.errors).toContain('owned file src/shared.js is declared by multiple tasks: T1, T2');
   });
@@ -926,7 +926,11 @@ body
     mkdirSync(join(specDir, 'tests'), { recursive: true });
     writeFileSync(join(specDir, 'tests', 'a.test.js'), '// placeholder test\n');
 
-    const result = runParallelEvaluators(specDir, { writeReceipt: false });
+    const result = runParallelEvaluators(specDir, {
+      writeReceipt: false,
+      diff: 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n',
+      constitution: 'allow: src'
+    });
     const evaluators = result.receipt.evaluators;
     expect(evaluators).toHaveLength(3);
     expect(evaluators.map(e => e.evaluator).sort()).toEqual(['architecture', 'requirements', 'security-test']);
@@ -1106,7 +1110,7 @@ describe('detail-expansion script', () => {
     }, null, 2));
 
     let exitCode = 0;
-    let output = '';
+    let output;
     try {
       output = execFileSync(process.execPath, [
         'skills/loom-detail-expansion/scripts/check-detail-expansion.mjs', '--spec-dir', specDir,
@@ -1182,7 +1186,7 @@ complexity: low
     }, null, 2));
 
     let exitCode = 0;
-    let output = '';
+    let output;
     try {
       output = execFileSync(process.execPath, [
         'skills/loom-analyze-artifacts/scripts/analyze-artifacts.mjs', '--spec-dir', specDir,
@@ -1239,7 +1243,7 @@ describe('converge script', () => {
     }, null, 2));
 
     let exitCode = 0;
-    let output = '';
+    let output;
     try {
       output = execFileSync(process.execPath, [
         'skills/loom-converge/scripts/converge.mjs', '--spec-dir', specDir, '--round', '1',
@@ -1296,7 +1300,7 @@ describe('omission-hunter script', () => {
     }, null, 2));
 
     let exitCode = 0;
-    let output = '';
+    let output;
     try {
       output = execFileSync(process.execPath, [
         'skills/loom-omission-hunter/scripts/omission-hunt.mjs', '--spec-dir', specDir,

@@ -6,7 +6,7 @@ import { generateRequirementsFile, validateRequirementsFile } from '../src/core/
 const options = parseArgs(process.argv.slice(2));
 
 if (options.mode === 'generate') {
-  const result = generateRequirementsFile(options.specDir, { force: options.force });
+  const result = generateRequirementsFile(options.specDir, { force: options.force, intentVersion: options.intentVersion });
   if (!result.ok) {
     console.error(`ERROR ${result.error}`);
     process.exit(1);
@@ -14,7 +14,7 @@ if (options.mode === 'generate') {
   console.log(`Generated ${relative(process.cwd(), result.path) || 'requirements.json'} (${result.count} requirement(s))`);
 } else {
   const errors = [];
-  const result = validateRequirementsFile(options.specDir, errors, { required: options.required });
+  const result = validateRequirementsFile(options.specDir, errors, { required: options.required, intentReady: !options.draft });
   for (const error of errors) console.error(`ERROR ${error}`);
   const count = result.requirementIds.length;
   console.log(`Checked requirements.json in ${relative(process.cwd(), options.specDir) || '.'} (${count} requirement(s))`);
@@ -30,6 +30,8 @@ function parseArgs(argv) {
     else if (arg === '--spec-dir') options.specDir = argv[++i];
     else if (arg === '--force') options.force = true;
     else if (arg === '--required') options.required = true;
+    else if (arg === '--intent-v2') options.intentVersion = 2;
+    else if (arg === '--draft') options.draft = true;
   }
   return options;
 }

@@ -3,7 +3,7 @@
   "$id": "https://github.com/xiqin/loom/config/review.schema.json",
   "title": "loom Review Framework",
   "description": "审查框架定义 — 维度、严重等级、判定规则。驱动 combined-reviewer / spec-reviewer / code-quality-reviewer。",
-  "version": 2,
+  "version": 3,
   "dimensions": [
     {
       "id": "architecture",
@@ -25,15 +25,13 @@
       "name": "代码质量",
       "order": 2,
       "defaultSeverity": "BLOCKER",
-      "description": "编码规范、错误处理、日志格式",
+      "description": "命名、职责、控制流、错误处理和可恢复性",
       "checks": [
-        "是否使用了项目禁止的调试函数",
-        "SQL 是否参数化（防注入）",
-        "是否硬编码配置值（密码、密钥、URL）",
-        "是否捕获异常后静默吞掉",
-        "错误码是否使用项目统一格式",
-        "命名规范",
-        "日志格式"
+        "命名、职责和控制流是否便于人工理解及后续修改",
+        "是否沿用目标项目的错误处理、日志和配置约定",
+        "异常是否被无解释地吞掉；调用方能否定位和恢复",
+        "公共边界、状态和输入输出契约是否清晰",
+        "是否使用项目禁止的调试行为，而非误禁 CLI 正常输出"
       ],
       "source": ".loom/rules/constitution.md"
     },
@@ -42,15 +40,19 @@
       "name": "安全风险",
       "order": 3,
       "defaultSeverity": "BLOCKER",
-      "description": "SQL 注入、认证、输入验证、信息泄露",
+      "description": "授权、输入验证、敏感信息和信任边界",
       "checks": [
-        "SQL 注入检查",
-        "认证/授权是否正确",
-        "输入验证是否充分",
-        "敏感信息是否泄露（日志、响应）",
-        "CSRF/XSS 防护",
-        "硬编码凭证检查",
-        "权限校验"
+        "授权和输入验证是否与已批准需求一致",
+        "敏感信息是否进入源码、日志、报告或公开输出",
+        "路径、命令执行和外部输入的信任边界是否明确",
+        "签名、actor 字符串或本地 JSON 是否被误当作独立权限隔离"
+      ],
+      "conditionalChecks": [
+        { "when": "项目访问数据库", "checks": ["查询是否参数化，写入权限及事务边界是否正确"] },
+        {
+          "when": "项目有浏览器或 Web 接口",
+          "checks": ["按实际会话与渲染方式检查 CSRF、XSS 和请求授权"]
+        }
       ],
       "source": null
     },
@@ -59,13 +61,17 @@
       "name": "性能隐患",
       "order": 4,
       "defaultSeverity": "WARNING",
-      "description": "N+1 查询、缺少分页、无缓存",
+      "description": "基于实际负载与预算识别资源热点",
       "checks": [
-        "N+1 查询检查",
-        "分页查询是否使用框架分页组件",
-        "缓存策略是否合理",
-        "批量操作是否优化",
-        "循环内 IO 操作"
+        "时间、内存、输出和并发是否符合项目的实际预算",
+        "循环内 IO、重复解析和资源生命周期是否形成热点",
+        "优化建议是否有测量或明确负载依据，避免无需求缓存"
+      ],
+      "conditionalChecks": [
+        {
+          "when": "存在集合查询或批量访问",
+          "checks": ["检查 N+1、分页和批处理是否符合当前访问模式"]
+        }
       ],
       "source": null
     },
@@ -74,13 +80,13 @@
       "name": "规范一致性",
       "order": 5,
       "defaultSeverity": "WARNING",
-      "description": "命名规范、响应格式、数据模型",
+      "description": "既有风格、公共契约、工具配置与必要注释",
       "checks": [
         "命名是否符合项目规范",
-        "响应格式是否统一",
-        "数据模型是否正确嵌入",
+        "CLI、API、事件或组件输出是否遵循项目已有契约",
+        "是否沿用实际 formatter、linter、类型配置和 golden examples",
         "日志格式是否规范",
-        "注释是否必要且准确",
+        "公共接口是否有契约；复杂逻辑注释是否解释原因；不强制逐函数复述代码",
         "错误码格式",
         "配置项命名"
       ],
@@ -93,20 +99,44 @@
       "defaultSeverity": "BLOCKER",
       "description": "下游调用方识别、breaking change 检测、并行 task 冲突",
       "checks": [
-        "本次变更的函数、接口、类型是否被其他模块引用（codegraph 可用时查 codegraph_impact/codegraph_callers，否则用源码搜索补充判断）",
+        "使用当前实际可用的图工具或源码搜索识别变更的调用方和影响半径；明确不支持或索引过期的限制",
         "公开接口的参数签名是否变化（新增必填参数、删除字段、类型变更）",
         "数据库 schema、消息格式、配置项是否有不向后兼容的变更",
         "本次变更的文件或模块是否与其他正在进行的 task 有重叠",
-        "影响范围风险评级：仅模块内部（低）/ 跨模块调用链（中）/ 公开接口或共享数据结构（高）"
+        "公开接口或共享结构的变化是否有已批准的兼容、迁移说明和回归证据；高风险不等于自动认定有缺陷"
       ],
-      "source": "codegraph（codegraph_impact/codegraph_callers/codegraph_callees，优先）",
-      "fallback": "codegraph 不可用时跳过图索引查询，用源码搜索补充判断，并在报告中注明'codegraph 不可用，索引查询已跳过'",
+      "source": "当前源码、diff、调用方与实际可用的图索引",
+      "fallback": "图工具不可用或过期时用源码搜索和 git diff 补充判断，明确影响范围可能不完整，不假装已调用工具",
       "severityOverrides": {
         "breaking-change": "BLOCKER",
         "parallel-task-conflict": "WARNING",
         "cross-module": "WARNING",
         "internal-only": "SUGGESTION"
       }
+    },
+    {
+      "id": "complexity-necessity",
+      "name": "复杂度与必要性",
+      "order": 7,
+      "defaultSeverity": "BLOCKER",
+      "description": "拦截测试专用设计及没有当前业务收益的抽象",
+      "checks": [
+        "新增构造参数、接口、方法或转发层是否有当前生产调用方和独立业务理由",
+        "通用策略、插件或业务抽象是否对应至少两个真实生产场景；不是机械要求两个实现类",
+        "文件 IO 是否使用真实项目依赖和临时目录，而非为 mock 引入文件系统接口",
+        "是否只为测试便利添加 role interface、collecting parameter、command pattern 或无逻辑薄壳",
+        "命中测试专用设计时删除或延后，不能用 handoff rationale 合法化",
+        "命名、职责、显式控制流和错误恢复是否让后续维护更容易，而非仅满足复杂度数字"
+      ],
+      "conditionalChecks": [
+        {
+          "when": "替换边界属于外部网络/计费 API、不可回滚副作用或不可控非确定性",
+          "checks": [
+            "可只有一个生产实现，但必须说明真实业务场景和替换边界；用内联 fake 验证，不为测试创建实现类"
+          ]
+        }
+      ],
+      "source": "目标项目规范、当前生产调用方和实际 golden examples"
     }
   ],
   "severity": {
@@ -138,19 +168,12 @@
       {
         "id": "interface-completeness",
         "name": "接口定义检查",
-        "items": [
-          "接口定义是否全部实现",
-          "参数、响应结构是否正确",
-          "业务规则是否完整实现"
-        ]
+        "items": ["接口定义是否全部实现", "参数、响应结构是否正确", "业务规则是否完整实现"]
       },
       {
         "id": "task-completion",
         "name": "Task 完成度",
-        "items": [
-          "task 中定义的每个步骤是否都已完成",
-          "是否有遗漏的功能点"
-        ]
+        "items": ["task 中定义的每个步骤是否都已完成", "是否有遗漏的功能点"]
       },
       {
         "id": "spec-omission",
@@ -165,18 +188,12 @@
       {
         "id": "scope-check",
         "name": "范围检查",
-        "items": [
-          "是否有多余的实现（超出 spec 范围）",
-          "是否引入了不必要的功能"
-        ]
+        "items": ["是否有多余的实现（超出 spec 范围）", "是否引入了不必要的功能"]
       },
       {
         "id": "test-coverage",
         "name": "测试覆盖",
-        "items": [
-          "测试用例是否覆盖 spec 中的关键场景",
-          "正常流程、异常流程、边界条件是否都有测试"
-        ]
+        "items": ["测试用例是否覆盖 spec 中的关键场景", "正常流程、异常流程、边界条件是否都有测试"]
       }
     ],
     "verdicts": {
@@ -204,14 +221,15 @@
     }
   },
   "qualityReview": {
-    "description": "6 维质量审查",
+    "description": "按 canonical dimensions 逐项审查并说明适用性",
     "dimensions": [
       "architecture",
       "code-quality",
       "security",
       "performance",
       "conformance",
-      "impact-scope"
+      "impact-scope",
+      "complexity-necessity"
     ],
     "verdicts": {
       "QUALITY_PASS": {
@@ -251,7 +269,7 @@
   "customDimensions": {
     "description": "项目可追加自定义维度",
     "source": ".loom/rules/review-dimensions.md",
-    "format": "在默认 6 维基础上追加，格式：序号. 维度名 — 默认等级 — 说明"
+    "format": "在默认维度之后追加，序号接续 canonical dimensions；维度名、适用性、默认等级和检查项均须明确"
   },
   "implementerStatuses": {
     "DONE": {

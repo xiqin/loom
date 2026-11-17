@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { extractRequirementIds, validateRequirementsFile } from './requirements.js';
 
 export function buildTraceabilityFromSpec(specDir) {
@@ -82,6 +82,23 @@ export function validateTraceabilityFile(specDir, errors, options = {}) {
   for (const entry of entries) {
     if (!specRequirementIds.includes(entry.id)) {
       errors.push(`traceability.json references unknown requirement ${entry.id}`);
+    }
+  }
+
+  if (options.taskMapping) {
+    const { taskId, requirementIds, behaviorIds } = options.taskMapping;
+    const taskPath = resolve(specDir, 'tasks', `${taskId}.md`);
+    const assigned = refs => refs.some(ref => {
+      const path = resolveTaskReference(specDir, ref);
+      return path && resolve(path) === taskPath;
+    });
+    for (const id of requirementIds) {
+      const entry = byId.get(id);
+      if (!entry || !assigned(entry.tasks)) errors.push(`traceability.json ${id} is not assigned to task ${taskId}`);
+    }
+    for (const id of behaviorIds) {
+      const behavior = entries.flatMap(entry => entry.behaviors).find(entry => entry.id === id);
+      if (!behavior || !assigned(behavior.tasks)) errors.push(`traceability.json ${id} is not assigned to task ${taskId}`);
     }
   }
 

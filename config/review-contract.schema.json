@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Review Framework Rendering Contract",
+  "type": "object",
+  "required": ["version", "dimensions", "severity", "qualityReview"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "dimensions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "order", "defaultSeverity", "description", "checks"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "name": { "$ref": "#/definitions/text" },
+          "order": { "type": "integer", "minimum": 1 },
+          "defaultSeverity": { "$ref": "#/definitions/text" },
+          "description": { "$ref": "#/definitions/text" },
+          "checks": { "$ref": "#/definitions/checks" },
+          "source": { "type": ["string", "null"] },
+          "fallback": { "$ref": "#/definitions/text" },
+          "conditionalChecks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["when", "checks"],
+              "properties": {
+                "when": { "$ref": "#/definitions/text" },
+                "checks": { "$ref": "#/definitions/checks" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "severity": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label", "blocksPipeline"],
+        "properties": {
+          "label": { "$ref": "#/definitions/text" },
+          "blocksPipeline": { "type": "boolean" }
+        }
+      }
+    },
+    "qualityReview": {
+      "type": "object",
+      "required": ["dimensions"],
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/text" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "checks": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/text" } }
+  }
+}

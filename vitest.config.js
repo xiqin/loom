@@ -5,6 +5,8 @@ const isWindows = process.platform === 'win32';
 export default defineConfig({
   test: {
     globals: true,
+    // Generated benchmark repositories are executable artifacts, not source-owned suites.
+    include: ['tests/**/*.{test,spec}.?(c|m)[jt]s?(x)'],
     // Windows 下文件系统和 worker 调度波动更大，给真实 workflow e2e 留出余量。
     testTimeout: isWindows ? 60000 : 10000,
     hookTimeout: isWindows ? 60000 : 10000,
@@ -14,10 +16,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'lcov'],
-      include: [
-        'src/**/*.js',
-        'hooks/**/*.js',
-      ],
+      include: ['src/**/*.js', 'hooks/**/*.js'],
       exclude: [
         'src/generated/**',
         'scripts/**',

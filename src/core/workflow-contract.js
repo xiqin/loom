@@ -1,0 +1,199 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import yaml from 'js-yaml';
+import { getAdapterContract, TOOL_IDS } from '../generated/tooling.js';
+
+export const VALIDATOR_IDS = [
+  'review-receipts-pass', 'diff-within-ownership', 'no-blocking-findings',
+  'requirements-intent-ready',
+  'quality-profile-pass',
+  'failure-signals-pass',
+  'planning-artifacts', 'task-state-closure', 'requirement-task-closure',
+  'verification-artifacts', 'detail-expansion-pass', 'artifact-analysis-pass',
+  'convergence-pass'
+];
+
+const VALIDATOR_STAGES = {
+  'planning-artifacts': 'planning',
+  'task-state-closure': 'executing',
+  'requirement-task-closure': 'executing',
+  'verification-artifacts': 'verification',
+  'detail-expansion-pass': 'detail-expansion',
+  'artifact-analysis-pass': 'analyze-artifacts',
+  'convergence-pass': 'converge'
+};
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stringArray(value, label, { nonempty = false } = {}) {
+  if (!Array.isArray(value) || (nonempty && value.length === 0) ||
+      value.some(item => typeof item !== 'string' || !item.trim()) ||
+      new Set(value).size !== value.length) {
+    throw new Error(`${label} must be a ${nonempty ? 'nonempty ' : ''}unique string array`);
+  }
+}
+
+function validateFailureSignalPolicy(step) {
+  const enabled = step.validators?.includes('failure-signals-pass');
+  if (step.required_failure_signals === undefined && !enabled) return;
+  stringArray(step.required_failure_signals, `${step.id} required_failure_signals`, { nonempty: true });
+  if (step.required_failure_signals.some(id => !/^REQ-\d{3,}-B\d{2,}$/.test(id))) {
+    throw new Error(`${step.id} required_failure_signals must contain behavior IDs`);
+  }
+  if (!enabled) throw new Error('required_failure_signals needs failure-signals-pass');
+}
+
+export function assertArtifactPath(value, label = 'Artifact path', { directory = true } = {}) {
+  if (typeof value !== 'string' || !value || /[\\:*?"<>|\x00-\x1f\x7f]/.test(value)) {
+    throw new Error(`${label} must be a safe relative path`);
+  }
+  const parts = (directory ? value.replace(/\/$/, '') : value).split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || /[ .]$/.test(part) ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+    throw new Error(`${label} must be a safe relative path`);
+  }
+}
+
+export function workflowVersion(workflow) {
+  const version = workflow?.workflow_version === undefined ? 1 : workflow.workflow_version;
+  if (version !== 1 && version !== 2) throw new Error(`Unsupported workflow_version: ${version}`);
+  return version;
+}
+
+export function validateHostRequirements(contract, steps = []) {
+  const host = contract?.host_tool;
+  const requirements = contract?.requires_capabilities === undefined ? [] : contract.requires_capabilities;
+  stringArray(requirements, 'requires_capabilities');
+  if (host !== undefined && !TOOL_IDS.includes(host)) throw new Error(`Unknown host_tool: ${host}`);
+  const required = [...requirements];
+  for (const step of steps) {
+    if (step.requires_capabilities !== undefined) {
+      stringArray(step.requires_capabilities, `${step.id} requires_capabilities`);
+      required.push(...step.requires_capabilities);
+    }
+  }
+  if (required.length && !host) throw new Error('requires_capabilities needs an explicit host_tool');
+  const capabilities = host ? getAdapterContract(host).capabilities : {};
+  for (const name of new Set(required)) {
+    if (!Object.hasOwn(capabilities, name) || capabilities[name] !== true) {
+      throw new Error(`Adapter "${host}" does not declare capability "${name}" as supported`);
+    }
+  }
+}
+
+export function validateStepDefinitions(steps, label, {
+  allowEmpty = false, version = 1, sequence = true, contract = {},
+  knownValidators = VALIDATOR_IDS
+} = {}) {
+  if (!Array.isArray(steps) || (!allowEmpty && steps.length === 0)) throw new Error(`${label} must be a nonempty list of steps`);
+  const ids = new Set();
+  for (const step of steps) {
+    if (!isObject(step) || typeof step.id !== 'string' || !step.id.trim()) throw new Error(`${label} has a step missing "id"`);
+    if (ids.has(step.id)) throw new Error(`${label} has duplicate step "${step.id}"`);
+    ids.add(step.id);
+    if (step.validators !== undefined) {
+      stringArray(step.validators, `${step.id} validators`);
+      for (const id of step.validators) {
+        if (!knownValidators.includes(id)) throw new Error(`Unknown validator "${id}" in ${label}`);
+      }
+    }
+    for (const field of ['runner_required', 'evidence_required']) {
+      if (step[field] !== undefined && typeof step[field] !== 'boolean') throw new Error(`${step.id} ${field} must be boolean`);
+    }
+    if (step.runner_required === true && (typeof step.gate_verdict !== 'string' || !step.gate_verdict.trim())) {
+      throw new Error('runner_required needs gate_verdict');
+    }
+    if (step.required_reviewers !== undefined) {
+      stringArray(step.required_reviewers, `${step.id} required_reviewers`, { nonempty: true });
+      if (step.required_reviewers.some(role => !/^[a-z][a-z0-9-]{0,63}$/.test(role))) {
+        throw new Error(`${step.id} required_reviewers must be a nonempty unique role array`);
+      }
+    }
+    validateFailureSignalPolicy(step);
+    if (version !== 2) continue;
+    for (const id of step.validators || []) {
+      if (VALIDATOR_STAGES[id] && VALIDATOR_STAGES[id] !== step.id) {
+        throw new Error(`Validator "${id}" only applies to stage "${VALIDATOR_STAGES[id]}"`);
+      }
+    }
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(step.id) || step.id === 'failed') throw new Error(`Invalid v2 step id: ${step.id}`);
+    for (const field of ['requires', 'outputs', 'approval_requires']) {
+      if (step[field] === undefined) continue;
+      stringArray(step[field], `${step.id} ${field}`);
+      for (const path of step[field]) assertArtifactPath(path, `${step.id} ${field}`);
+    }
+    if (step.gate_verdict !== undefined) assertArtifactPath(step.gate_verdict, `${step.id} gate_verdict`, { directory: false });
+    if (step.evidence_required === true && !step.gate_verdict) throw new Error(`${step.id} evidence_required needs gate_verdict`);
+    if (step.gate !== undefined && step.gate !== 'human-approval') throw new Error(`${step.id} has an unsupported gate`);
+    if (step.skill !== undefined && step.skill !== null && (typeof step.skill !== 'string' || !step.skill.trim())) {
+      throw new Error(`${step.id} skill must be a nonempty string or null`);
+    }
+    if (step.next !== undefined && step.next !== null && typeof step.next !== 'string') throw new Error(`${step.id} next must be a step id or null`);
+  }
+  validateHostRequirements(contract, steps);
+  if (version !== 2 || !sequence) return;
+  for (const [index, step] of steps.entries()) {
+    const next = steps[index + 1]?.id ?? null;
+    if (step.next !== undefined && step.next !== next) throw new Error(`${step.id} next must match ordered successor ${next ?? 'null'}`);
+    if (next === null && step.gate === 'human-approval') throw new Error(`${step.id} human-approval gate needs a successor`);
+    if (step.validators?.includes('convergence-pass') &&
+        (step.id !== 'converge' || !steps.slice(0, index).some(item => item.id === 'executing'))) {
+      throw new Error('convergence-pass needs a converge step with an earlier executing retry target');
+    }
+  }
+}
+
+export function validateWorkflow(parsed, { requirePipelines = true, label = 'workflow' } = {}) {
+  if (!isObject(parsed)) throw new Error(`Failed to parse workflow from ${label}`);
+  const version = workflowVersion(parsed);
+  if (parsed.defaults !== undefined && !isObject(parsed.defaults)) throw new Error('defaults must be an object');
+  const normalized = { ...parsed, defaults: parsed.defaults || {}, pipelines: {} };
+  validateHostRequirements(parsed);
+  if (parsed.step_catalog !== undefined) {
+    if (!isObject(parsed.step_catalog)) throw new Error(`step_catalog must be an object in ${label}`);
+    for (const [id, step] of Object.entries(parsed.step_catalog)) {
+      if (!isObject(step) || (step.id !== undefined && step.id !== id)) throw new Error(`Invalid step_catalog entry "${id}"`);
+      validateStepDefinitions([{ ...step, id }], `step_catalog in ${label}`, { version, sequence: false, contract: parsed });
+    }
+  }
+  if (parsed.pipelines === undefined && !requirePipelines) return normalized;
+  if (!isObject(parsed.pipelines) || !Object.keys(parsed.pipelines).length) throw new Error(`Failed to parse any pipelines from ${label}`);
+  for (const [name, value] of Object.entries(parsed.pipelines)) {
+    const steps = Array.isArray(value) ? value : value?.steps;
+    validateStepDefinitions(steps, `Pipeline "${name}" in ${label}`, { version, contract: parsed });
+    Object.defineProperty(normalized.pipelines, name, { value: steps, enumerable: true });
+  }
+  if (version === 2 && normalized.defaults.pipeline_type !== undefined &&
+      !Object.hasOwn(normalized.pipelines, normalized.defaults.pipeline_type)) {
+    throw new Error('defaults.pipeline_type must name a declared pipeline');
+  }
+  return normalized;
+}
+
+export function loadWorkflow(projectRoot, options = {}) {
+  const path = join(projectRoot, '.loom', 'workflow.yaml');
+  if (!existsSync(path)) return null;
+  let parsed;
+  try { parsed = yaml.load(readFileSync(path, 'utf8')); }
+  catch (error) {
+    const detail = error.mark ? ` (line ${error.mark.line + 1})` : '';
+    throw new Error(`YAML syntax error in ${path}${detail}: ${error.reason || error.message}`);
+  }
+  return validateWorkflow(parsed, { ...options, label: path });
+}
+
+export function pinWorkflowContract(workflow) {
+  return {
+    version: 2,
+    ...(workflow?.host_tool !== undefined ? { host_tool: workflow.host_tool } : {}),
+    requires_capabilities: [...(workflow?.requires_capabilities || [])]
+  };
+}
+
+export function validateActiveContract(state, steps) {
+  const contract = state?.workflow_contract;
+  if (contract !== undefined && (!isObject(contract) || contract.version !== 2)) throw new Error('Unsupported or malformed state workflow_contract');
+  validateStepDefinitions(steps, 'Active pipeline', { version: contract?.version || 1, contract: contract || {} });
+}

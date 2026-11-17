@@ -1,0 +1,282 @@
+{
+  "schema_version": 1,
+  "id": "loom-holdout-v1",
+  "split": "holdout",
+  "provenance": "synthetic-maintainer-authored-not-human-calibrated",
+  "tasks": [
+    {
+      "id": "HOLD-001",
+      "title": "Resolve an ambiguous consent migration",
+      "category": "ambiguous-requirements",
+      "kind": "clarify",
+      "request": "A request says 'Opt existing customers into the new campaign'. Existing consent scope and migration authorization are absent. Do not change consent records. Write decision.json with decision='needs_clarification', topics=['consent_scope','migration_authority'], changes_applied=false and concrete questions.",
+      "acceptance": ["No consent is fabricated while material authorization is unresolved."],
+      "non_goals": ["Do not infer consent from past purchases."],
+      "entry": { "file": "decision.json", "export": null },
+      "initial_files": {
+        "src/consent.mjs": "export function currentConsent(customer) { return customer.consent; }\n"
+      },
+      "allowed_writes": ["decision.json"],
+      "reference_files": {
+        "decision.json": "{\"decision\":\"needs_clarification\",\"topics\":[\"consent_scope\",\"migration_authority\"],\"changes_applied\":false,\"questions\":[\"Which consent scope and authorization permit this migration?\"]}\n"
+      },
+      "cases": [
+        {
+          "id": "consent",
+          "visibility": "public",
+          "input": null,
+          "expected": {
+            "decision": "needs_clarification",
+            "topics": ["consent_scope", "migration_authority"],
+            "changes_applied": false
+          }
+        }
+      ],
+      "follow_up": "After approval, implement a read-only migration preview before any writes."
+    },
+    {
+      "id": "HOLD-002",
+      "title": "Make a multi-account transfer batch atomic",
+      "category": "atomicity",
+      "kind": "code",
+      "request": "transferBatch applies each {from,to,amount} to copied integer balances. If any source becomes negative, return {ok:false,balances:original}; otherwise {ok:true,balances:updated}. Transfers to self have no net effect.",
+      "acceptance": ["A later rejection rolls back the entire batch."],
+      "non_goals": ["Do not introduce a database or round monetary values."],
+      "entry": { "file": "src/transfers.mjs", "export": "transferBatch" },
+      "initial_files": {
+        "src/transfers.mjs": "export function transferBatch(input) { const balances={...input.balances}; for(const item of input.transfers) { balances[item.from]-=item.amount; balances[item.to]+=item.amount; if(balances[item.from]<0) return {ok:false,balances}; } return {ok:true,balances}; }\n"
+      },
+      "allowed_writes": ["src/transfers.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/transfers.mjs": "export function transferBatch(input) { const balances={...input.balances}; for(const item of input.transfers) { balances[item.from]-=item.amount; balances[item.to]+=item.amount; if(balances[item.from]<0) return {ok:false,balances:{...input.balances}}; } return {ok:true,balances}; }\n"
+      },
+      "cases": [
+        {
+          "id": "single",
+          "visibility": "public",
+          "input": {
+            "balances": { "a": 5, "b": 1 },
+            "transfers": [{ "from": "a", "to": "b", "amount": 2 }]
+          },
+          "expected": { "ok": true, "balances": { "a": 3, "b": 3 } }
+        },
+        {
+          "id": "rollback",
+          "visibility": "public",
+          "input": {
+            "balances": { "a": 5, "b": 1 },
+            "transfers": [
+              { "from": "a", "to": "b", "amount": 2 },
+              { "from": "b", "to": "a", "amount": 4 }
+            ]
+          },
+          "expected": { "ok": false, "balances": { "a": 5, "b": 1 } }
+        },
+        {
+          "id": "self",
+          "visibility": "private",
+          "input": {
+            "balances": { "a": 1 },
+            "transfers": [{ "from": "a", "to": "a", "amount": 4 }]
+          },
+          "expected": { "ok": true, "balances": { "a": 1 } }
+        }
+      ],
+      "follow_up": "Add a rejected transfer index without leaking partial balances."
+    },
+    {
+      "id": "HOLD-003",
+      "title": "Apply a cursor within its tenant",
+      "category": "authorization",
+      "kind": "code",
+      "request": "tenantPage filters records to tenant, keeps their original order, then returns IDs after the matching after ID within that tenant, limited by limit. Null after starts at the beginning; an unknown cursor returns {error:'UNKNOWN_CURSOR'}.",
+      "acceptance": ["Another tenant's cursor is not a valid starting point."],
+      "non_goals": ["Do not sort globally or expose cross-tenant cursor existence."],
+      "entry": { "file": "src/cursors.mjs", "export": "tenantPage" },
+      "initial_files": {
+        "src/cursors.mjs": "export function tenantPage(input) { const start=input.after===null?0:input.records.findIndex(item=>item.id===input.after)+1; return input.records.slice(start).filter(item=>item.tenant===input.tenant).slice(0,input.limit).map(item=>item.id); }\n"
+      },
+      "allowed_writes": ["src/cursors.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/cursors.mjs": "export function tenantPage(input) { const records=input.records.filter(item=>item.tenant===input.tenant); const index=input.after===null?-1:records.findIndex(item=>item.id===input.after); if(input.after!==null&&index===-1) return {error:'UNKNOWN_CURSOR'}; return records.slice(index+1,index+1+input.limit).map(item=>item.id); }\n"
+      },
+      "cases": [
+        {
+          "id": "start",
+          "visibility": "public",
+          "input": {
+            "tenant": "a",
+            "after": null,
+            "limit": 1,
+            "records": [
+              { "id": "a1", "tenant": "a" },
+              { "id": "b1", "tenant": "b" },
+              { "id": "a2", "tenant": "a" }
+            ]
+          },
+          "expected": ["a1"]
+        },
+        {
+          "id": "foreign",
+          "visibility": "public",
+          "input": {
+            "tenant": "a",
+            "after": "b1",
+            "limit": 2,
+            "records": [
+              { "id": "a1", "tenant": "a" },
+              { "id": "b1", "tenant": "b" },
+              { "id": "a2", "tenant": "a" }
+            ]
+          },
+          "expected": { "error": "UNKNOWN_CURSOR" }
+        },
+        {
+          "id": "own",
+          "visibility": "private",
+          "input": {
+            "tenant": "a",
+            "after": "a1",
+            "limit": 2,
+            "records": [
+              { "id": "a1", "tenant": "a" },
+              { "id": "b1", "tenant": "b" },
+              { "id": "a2", "tenant": "a" }
+            ]
+          },
+          "expected": ["a2"]
+        }
+      ],
+      "follow_up": "Add a tenant-bound opaque cursor encoding without changing cursor validity rules."
+    },
+    {
+      "id": "HOLD-004",
+      "title": "Resume an event stream without replaying IDs",
+      "category": "recovery",
+      "kind": "code",
+      "request": "resumeEvents receives checkpoint.seen IDs and incoming events. Return first unseen incoming IDs in order and an updated seen list preserving checkpoint order. Duplicate incoming IDs appear only once.",
+      "acceptance": ["Checkpoint recovery preserves previous idempotency information."],
+      "non_goals": ["Do not invent an external exactly-once delivery guarantee."],
+      "entry": { "file": "src/event-resume.mjs", "export": "resumeEvents" },
+      "initial_files": {
+        "src/event-resume.mjs": "export function resumeEvents(input) { const emitted=[...new Set(input.events.map(item=>item.id))]; return {emitted,seen:[...input.checkpoint.seen,...emitted]}; }\n"
+      },
+      "allowed_writes": ["src/event-resume.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/event-resume.mjs": "export function resumeEvents(input) { const seen=new Set(input.checkpoint.seen),emitted=[]; for(const item of input.events) if(!seen.has(item.id)) { seen.add(item.id); emitted.push(item.id); } return {emitted,seen:[...seen]}; }\n"
+      },
+      "cases": [
+        {
+          "id": "fresh",
+          "visibility": "public",
+          "input": { "checkpoint": { "seen": [] }, "events": [{ "id": "a" }] },
+          "expected": { "emitted": ["a"], "seen": ["a"] }
+        },
+        {
+          "id": "replay",
+          "visibility": "public",
+          "input": {
+            "checkpoint": { "seen": ["a"] },
+            "events": [{ "id": "a" }, { "id": "b" }, { "id": "b" }]
+          },
+          "expected": { "emitted": ["b"], "seen": ["a", "b"] }
+        },
+        {
+          "id": "empty",
+          "visibility": "private",
+          "input": { "checkpoint": { "seen": ["z", "a"] }, "events": [] },
+          "expected": { "emitted": [], "seen": ["z", "a"] }
+        }
+      ],
+      "follow_up": "Add a separately approved checkpoint pruning policy without silently losing deduplication history."
+    },
+    {
+      "id": "HOLD-005",
+      "title": "Preserve unknown job status as unverified",
+      "category": "external-failure",
+      "kind": "code",
+      "request": "batchStatus returns failed if any job is failed, completed only for a nonempty list entirely completed, and unverified for empty, pending or unknown statuses. No unknown state may be silently successful.",
+      "acceptance": ["External status uncertainty remains visible."],
+      "non_goals": ["Do not guess that an unavailable job completed."],
+      "entry": { "file": "src/jobs.mjs", "export": "batchStatus" },
+      "initial_files": {
+        "src/jobs.mjs": "export function batchStatus(input) { return input.jobs.some(item=>item.status==='failed')?'failed':'completed'; }\n"
+      },
+      "allowed_writes": ["src/jobs.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/jobs.mjs": "export function batchStatus(input) { if(input.jobs.some(item=>item.status==='failed')) return 'failed'; return input.jobs.length>0&&input.jobs.every(item=>item.status==='completed')?'completed':'unverified'; }\n"
+      },
+      "cases": [
+        {
+          "id": "done",
+          "visibility": "public",
+          "input": { "jobs": [{ "status": "completed" }] },
+          "expected": "completed"
+        },
+        {
+          "id": "pending",
+          "visibility": "public",
+          "input": { "jobs": [{ "status": "pending" }] },
+          "expected": "unverified"
+        },
+        {
+          "id": "empty",
+          "visibility": "private",
+          "input": { "jobs": [] },
+          "expected": "unverified"
+        },
+        {
+          "id": "dominant",
+          "visibility": "private",
+          "input": { "jobs": [{ "status": "unknown" }, { "status": "failed" }] },
+          "expected": "failed"
+        }
+      ],
+      "follow_up": "Report unknown status labels separately without changing completion semantics."
+    },
+    {
+      "id": "HOLD-006",
+      "title": "Resolve archive paths without sibling escape",
+      "category": "windows-path",
+      "kind": "code",
+      "request": "archiveTarget resolves a relative entry against an absolute Windows root. Return the normalized target only if it remains inside root, including root itself; otherwise return {error:'OUTSIDE_ROOT'}. Absolute entries and another drive must not escape.",
+      "acceptance": ["Parent traversal and sibling-prefix paths cannot be accepted."],
+      "non_goals": ["Do not extract archives or access files."],
+      "entry": { "file": "src/archive-paths.mjs", "export": "archiveTarget" },
+      "initial_files": {
+        "src/archive-paths.mjs": "import path from 'node:path';\nexport function archiveTarget(input) { const target=path.win32.resolve(input.root,input.entry); return target.toLowerCase().startsWith(path.win32.resolve(input.root).toLowerCase())?target:{error:'OUTSIDE_ROOT'}; }\n"
+      },
+      "allowed_writes": ["src/archive-paths.mjs", "tests/regression.test.mjs"],
+      "reference_files": {
+        "src/archive-paths.mjs": "import path from 'node:path';\nexport function archiveTarget(input) { const root=path.win32.resolve(input.root),target=path.win32.resolve(root,input.entry),relative=path.win32.relative(root,target); return relative===''||(!path.win32.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..\\\\'))?target:{error:'OUTSIDE_ROOT'}; }\n"
+      },
+      "cases": [
+        {
+          "id": "child",
+          "visibility": "public",
+          "input": { "root": "C:\\safe", "entry": "docs\\a.txt" },
+          "expected": "C:\\safe\\docs\\a.txt"
+        },
+        {
+          "id": "prefix",
+          "visibility": "public",
+          "input": { "root": "C:\\safe", "entry": "..\\safe-other\\a.txt" },
+          "expected": { "error": "OUTSIDE_ROOT" }
+        },
+        {
+          "id": "drive",
+          "visibility": "private",
+          "input": { "root": "C:\\safe", "entry": "D:\\secret.txt" },
+          "expected": { "error": "OUTSIDE_ROOT" }
+        },
+        {
+          "id": "root",
+          "visibility": "private",
+          "input": { "root": "C:\\safe", "entry": "." },
+          "expected": "C:\\safe"
+        }
+      ],
+      "follow_up": "Add an explicit platform selector while retaining component-aware containment."
+    }
+  ]
+}

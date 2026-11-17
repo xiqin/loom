@@ -12,7 +12,6 @@
  */
 
 import { join, resolve } from 'node:path';
-import yaml from 'js-yaml';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { PipelineStateStore } from './state-store.js';
 import { SpecLock } from './lock.js';
@@ -23,11 +22,23 @@ import { runDetailExpansionCheck } from '../../skills/loom-detail-expansion/scri
 import { runAnalyzeArtifacts } from '../../skills/loom-analyze-artifacts/scripts/analyze-artifacts.mjs';
 import { runConverge } from '../../skills/loom-converge/scripts/converge.mjs';
 import { validateTraceabilityFile } from './traceability.js';
+import { validateRequirementsFile } from './requirements.js';
+import { validateRequirementIntent } from './requirement-intent.js';
+import { validateQualityReport } from './quality-runner.js';
+import { validateFailureSignalReport } from './failure-signals.js';
+import { captureOwnershipBase, validateOwnership } from './ownership.js';
+import { validateBlockingFindings, validateReviewReceipts } from './review-gates.js';
+import {
+  loadWorkflow, pinWorkflowContract, validateActiveContract,
+  validateStepDefinitions, workflowVersion
+} from './workflow-contract.js';
+export { loadWorkflow } from './workflow-contract.js';
 import {
   checkPreconditions, checkStageOutputs,
   isReportPassing,
   inferStageFromArtifacts
 } from './artifact-checker.js';
+import { COMPRESSION_GATE_HINT } from './compression-guidance.js';
 
 const CONTEXT_PRESERVE = [
   'spec.md',
@@ -53,6 +64,7 @@ const STAGE_RECOMMENDED_READS = {
   'detail-expansion': [
     'spec.md',
     'requirements.json',
+    'quality-inputs.json',
     'progress.md',
     'handoffs/brainstorming.json'
   ],
@@ -224,6 +236,7 @@ function approvalArtifactPaths(currentStep, nextStep, specDir) {
     ...(nextStep?.requires || []),
     'spec.md',
     'requirements.json',
+    'quality-inputs.json',
     'plan.md',
     'artifact-analysis.json',
     'review-request.md',
@@ -231,6 +244,10 @@ function approvalArtifactPaths(currentStep, nextStep, specDir) {
     'qa-cases.md',
     'manual-checklist.md'
   ];
+  const requirementsPath = join(specDir, 'requirements.json');
+  if (existsSync(requirementsPath) && JSON.parse(readFileSync(requirementsPath, 'utf8'))?.schema_version === 2) {
+    candidates.push('sources/');
+  }
   return [...new Set(candidates)]
     .filter(path => !APPROVAL_FINGERPRINT_EXCLUDES.has(path.replace(/\/$/, '')))
     .filter(path => existsSync(join(specDir, path.replace(/\/$/, ''))));
@@ -281,6 +298,38 @@ function checkApprovalFreshness(state, specDir, projectRoot) {
 }
 
 const ADVANCE_VALIDATORS = {
+  'failure-signals-pass': ({ specDir, projectRoot, worktreeRoot, step }) => policyResult(
+    'failure-signals-pass', validateFailureSignalReport({
+      specDir, projectRoot: worktreeRoot || projectRoot,
+      requiredBehaviors: step.required_failure_signals,
+      requireTrusted: true, trustedPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY
+    })
+  ),
+  'quality-profile-pass': ({ specDir, projectRoot, worktreeRoot }) => policyResult(
+    'quality-profile-pass', validateQualityReport({
+      specDir, projectRoot: worktreeRoot || projectRoot,
+      requireTrusted: true, trustedPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY
+    })
+  ),
+  'requirements-intent-ready': ({ specDir }) => checkIntentReadiness(specDir, { required: true }),
+  'review-receipts-pass': ({ specDir, projectRoot, worktreeRoot, step }) => policyResult(
+    'review-receipts-pass', validateReviewReceipts({
+      specDir, projectRoot: worktreeRoot || projectRoot, requiredReviewers: step?.required_reviewers,
+      trustedPublicKey: process.env.LOOM_REVIEW_PUBLIC_KEY,
+      executionPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY
+    })
+  ),
+  'diff-within-ownership': ({ specDir, projectRoot, worktreeRoot, store }) => policyResult(
+    'diff-within-ownership', validateOwnership({
+      specDir, projectRoot: worktreeRoot || projectRoot,
+      baseCommit: store.read()?.metadata?.ownership_base_commit
+    })
+  ),
+  'no-blocking-findings': ({ specDir, projectRoot, worktreeRoot }) => policyResult(
+    'no-blocking-findings', validateBlockingFindings({
+      specDir, projectRoot: worktreeRoot || projectRoot, trustedPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY
+    })
+  ),
   'planning-artifacts': ({ specDir, stage }) => {
     if (stage !== 'planning') return { ok: true };
     const errors = [];
@@ -371,6 +420,51 @@ const ADVANCE_VALIDATORS = {
   }
 };
 
+function policyResult(id, result) {
+  if (result.ok) return { ok: true };
+  return { ...result, error: `${id}: ${result.errors.join('; ')}`, hint: '补齐当前版本的范围、可信审查或关闭证据；文本 PASS 不能覆盖策略门禁。' };
+}
+
+function checkIntentReadiness(specDir, { required = false } = {}) {
+  const path = join(specDir, 'requirements.json');
+  try {
+    if (!existsSync(path)) {
+      if (required) throw new Error('Intent gate requires v2 requirements.json');
+      return { ok: true };
+    }
+    const ledger = JSON.parse(readFileSync(path, 'utf8'));
+    if (ledger?.schema_version !== 2) {
+      if (required) throw new Error('Intent gate requires explicit requirements schema_version: 2');
+      const legacy = validateRequirementIntent(specDir, ledger);
+      if (!legacy.ok) throw new Error(legacy.errors.join('; '));
+      return { ok: true };
+    }
+    const errors = [];
+    validateRequirementsFile(specDir, errors, { required: true });
+    if (errors.length) throw new Error(errors.join('; '));
+    return { ok: true };
+  } catch (error) { return { ok: false, error: `Requirement intent is not ready: ${error.message}` }; }
+}
+
+function checkStepEvidence(step, stage, specDir, projectRoot) {
+  if (step?.runner_required === true && !step.gate_verdict) {
+    return { ok: false, error: 'runner_required needs gate_verdict; refusing an unguarded runner stage.' };
+  }
+  if (step?.gate_verdict && !isReportPassing(specDir, step.gate_verdict, {
+    requireEvidence: step.evidence_required === true,
+    requireVersionBinding: stage === 'verification' && step.evidence_required === true,
+    requireRunner: step.runner_required === true,
+    trustedPublicKey: step.runner_required === true ? process.env.LOOM_RECEIPT_PUBLIC_KEY : undefined,
+    expectedStage: stage, projectRoot
+  })) {
+    return {
+      ok: false, error: `${step.gate_verdict} lacks a valid PASS verdict or evidence receipt.`,
+      hint: 'Check the report verdict and its required current, authenticated execution evidence.'
+    };
+  }
+  return { ok: true };
+}
+
 function validatorIdsForStep(step, stage) {
   const ids = [...(step?.validators || [])];
   if (stage === 'executing') ids.push('task-state-closure', 'requirement-task-closure');
@@ -389,79 +483,6 @@ function runAdvanceValidators(context) {
     Object.assign(passed, result);
   }
   return passed;
-}
-
-// ── Workflow 解析 ──────────────────────────────────────────────────────────
-
-/**
- * 解析 workflow.yaml：使用 js-yaml（YAML 1.2 标准）解析，
- * 规范化 pipelines 结构使每个 pipeline 为步骤数组。
- */
-function normalizePipelines(parsed) {
-  if (!parsed.pipelines || typeof parsed.pipelines !== 'object') return;
-  for (const [name, value] of Object.entries(parsed.pipelines)) {
-    if (Array.isArray(value)) continue; // 已是步骤数组
-    if (value && typeof value === 'object' && Array.isArray(value.steps)) {
-      parsed.pipelines[name] = value.steps;
-    } else {
-      parsed.pipelines[name] = [];
-    }
-  }
-}
-
-export function loadWorkflow(projectRoot, { requirePipelines = true } = {}) {
-  const wfPath = join(projectRoot, '.loom', 'workflow.yaml');
-  if (!existsSync(wfPath)) return null;
-
-  let parsed;
-  try {
-    parsed = yaml.load(readFileSync(wfPath, 'utf-8'), { schema: yaml.DEFAULT_SAFE_SCHEMA });
-  } catch (err) {
-    const detail = err.mark ? ` (line ${err.mark.line + 1})` : '';
-    throw new Error(`YAML syntax error in ${wfPath}${detail}: ${err.reason || err.message}`);
-  }
-
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error(
-      `Failed to parse workflow from ${wfPath}. ` +
-      `Check indentation (2-space) and YAML structure.`
-    );
-  }
-
-  if (!parsed.pipelines) {
-    if (!requirePipelines) {
-      parsed.pipelines = {};
-      parsed.defaults ||= {};
-      return parsed;
-    }
-    throw new Error(
-      `Failed to parse any pipelines from ${wfPath}. ` +
-      `Check indentation (2-space) and structure (pipelines: <name>: steps: - id: ...).`
-    );
-  }
-
-  normalizePipelines(parsed);
-
-  if (Object.keys(parsed.pipelines).length === 0) {
-    throw new Error(
-      `Failed to parse any pipelines from ${wfPath}. ` +
-      `Check indentation (2-space) and structure (pipelines: <name>: steps: - id: ...).`
-    );
-  }
-
-  // 结构校验：每个 pipeline 是数组，每个 step 有 id
-  for (const [name, steps] of Object.entries(parsed.pipelines)) {
-    if (!Array.isArray(steps)) {
-      throw new Error(`Pipeline "${name}" must be a list of steps in ${wfPath}`);
-    }
-    for (const step of steps) {
-      if (!step || !step.id) {
-        throw new Error(`Pipeline "${name}" has a step missing "id" in ${wfPath}`);
-      }
-    }
-  }
-
-  return parsed;
 }
 
 // ── PipelineEngine ─────────────────────────────────────────────────────────
@@ -496,13 +517,13 @@ export class PipelineEngine {
 
   /** 获取流水线步骤定义 */
   getSteps(pipelineType = null) {
-    if (!this.workflow) return [];
     const state = this.store.read();
     if (state?.dynamic_steps?.length) {
       return state.dynamic_steps;
     }
+    if (!this.workflow) return [];
     const type = pipelineType || state?.pipeline_type || this.workflow.defaults.pipeline_type;
-    return this.workflow.pipelines[type] || [];
+    return Object.hasOwn(this.workflow.pipelines, type) ? this.workflow.pipelines[type] : [];
   }
 
   /** 获取当前阶段之后的下一步 */
@@ -533,9 +554,39 @@ export class PipelineEngine {
   initialize(pipelineType = null, { dynamicSteps } = {}) {
     const type = pipelineType || this.workflow?.defaults?.pipeline_type || 'feature';
     const version = this._readVersion();
-    const steps = dynamicSteps || this.getSteps(type);
+    let steps;
+    let baseCommit;
+    try {
+      const existing = this.store.read();
+      if (existing) {
+        validateActiveContract(existing, this.getSteps(type));
+        return { ok: true, state: existing };
+      }
+      steps = dynamicSteps || this.getSteps(type);
+      if (dynamicSteps !== undefined || steps.length || workflowVersion(this.workflow) === 2) {
+        validateStepDefinitions(steps, 'Pipeline initialization', {
+          version: workflowVersion(this.workflow), contract: this.workflow || {}
+        });
+      }
+      if (steps[0]?.id === 'executing') {
+        const readiness = checkIntentReadiness(this.specDir);
+        if (!readiness.ok) throw new Error(readiness.error);
+      }
+      const needsOwnership = steps.some(step => step.validators?.includes('diff-within-ownership'));
+      const root = this.worktreeRoot || this.projectRoot;
+      if (needsOwnership || existsSync(join(root, '.git'))) {
+        try { baseCommit = captureOwnershipBase(root); }
+        catch (error) { if (needsOwnership) throw error; }
+      }
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
     const firstStage = steps[0]?.id || 'brainstorming';
-    const state = this.store.init(type, version, firstStage, dynamicSteps || null);
+    const v2 = workflowVersion(this.workflow) === 2;
+    const state = this.store.init(type, version, firstStage, v2 ? steps : dynamicSteps || null, {
+      workflowContract: v2 ? pinWorkflowContract(this.workflow) : undefined,
+      metadata: baseCommit ? { ownership_base_commit: baseCommit } : {}
+    });
     return { ok: true, state };
   }
 
@@ -549,6 +600,15 @@ export class PipelineEngine {
   adjust(newRemainingSteps) {
     const state = this.store.read();
     if (!state) return { ok: false, error: 'Pipeline not initialized', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
+    try {
+      validateStepDefinitions(newRemainingSteps, 'Pipeline adjustment', {
+        allowEmpty: true, sequence: false, version: state.workflow_contract?.version || 1,
+        contract: state.workflow_contract || {}
+      });
+      validateActiveContract(state, this.getSteps());
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
 
     const entered = new Set([
       ...(state.stage_history || []).map(h => h.stage),
@@ -560,16 +620,25 @@ export class PipelineEngine {
     const newRemaining = newRemainingSteps.filter(s => !entered.has(s.id));
 
     const merged = [...enteredInOrder, ...newRemaining];
+    try {
+      validateActiveContract(state, merged);
+      if (merged.some(step => step.validators?.includes('diff-within-ownership')) && !state.metadata?.ownership_base_commit) {
+        throw new Error('Ownership gate requires an initialization baseline; cannot silently migrate older state');
+      }
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
     this.store.setDynamicSteps(merged);
     return { ok: true, dynamic_steps: merged };
   }
 
   /**
    * 尝试推进到下一阶段
-   * @param {{ compressionConfirmed?: boolean }} [opts]
+   * @param {{ compressionConfirmed?: boolean, probe?: boolean }} [opts]
+   * probe 只复用门禁判断，不写元数据、不完成阶段、不推进。
    * @returns {{ ok: boolean, from?: string, to?: string, error?: string, missing?: string[] }}
    */
-  advance({ compressionConfirmed = false } = {}) {
+  advance({ compressionConfirmed = false, probe = false } = {}) {
     const state = this.store.read();
     if (!state) return { ok: false, error: 'Pipeline not initialized. Run: loom run --init', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
 
@@ -578,6 +647,14 @@ export class PipelineEngine {
     // 失败状态不能自动推进
     if (current === 'failed') {
       return { ok: false, error: 'Pipeline is in failed state. Use: loom run --recover <stage>', hint: '执行 loom run --spec-dir <spec目录> --recover <阶段名> 从失败恢复' };
+    }
+    const steps = this.getSteps();
+    try { validateActiveContract(state, steps); }
+    catch (error) { return { ok: false, error: error.message }; }
+    if (!steps.some(step => step.id === current)) return { ok: false, error: `Active stage "${current}" is not declared in the pipeline` };
+    if (current === 'executing' || this.nextStep(current)?.id === 'executing') {
+      const readiness = checkIntentReadiness(this.specDir);
+      if (!readiness.ok) return readiness;
     }
 
     const approvalFreshness = checkApprovalFreshness(state, this.specDir, this.projectRoot);
@@ -602,7 +679,6 @@ export class PipelineEngine {
     }
 
     // 从 step 定义读当前阶段产物
-    const steps = this.getSteps();
     const currentStep = steps.find(s => s.id === current);
     const outputCheck = checkStageOutputs(this.specDir, currentStep?.outputs ?? []);
     if (!outputCheck.ok) {
@@ -613,11 +689,8 @@ export class PipelineEngine {
     }
 
     // 声明式 verdict 门禁（gate_verdict 在当前 step 声明）
-    if (currentStep?.gate_verdict) {
-      if (!isReportPassing(this.specDir, currentStep.gate_verdict, { requireEvidence: currentStep.evidence_required === true, requireVersionBinding: current === 'verification' && currentStep.evidence_required === true, projectRoot: this.worktreeRoot || this.projectRoot })) {
-        return { ok: false, error: `${currentStep.gate_verdict} lacks a valid PASS verdict or evidence receipt.`, hint: `确认报告为 PASS；若本阶段要求证据，还需提供 evidence-command / exit-code / file / sha256，且日志哈希必须匹配。` };
-      }
-    }
+    const evidenceCheck = checkStepEvidence(currentStep, current, this.specDir, this.worktreeRoot || this.projectRoot);
+    if (!evidenceCheck.ok) return evidenceCheck;
 
     const validatorCheck = runAdvanceValidators({
       stage: current,
@@ -629,13 +702,20 @@ export class PipelineEngine {
     });
     if (!validatorCheck.ok) {
       if (validatorCheck.retry_target) {
+        if (validatorCheck.retry_target === 'executing') {
+          const readiness = checkIntentReadiness(this.specDir);
+          if (!readiness.ok) return readiness;
+        }
         if (this._requiresStageCompression(currentStep, current) && !compressionConfirmed) {
           return {
             ...validatorCheck,
             compression_required: true,
             required_action: 'compress_closed_stage_context',
-            hint: `${validatorCheck.hint} 已写入阶段 handoff 后，先压缩已结束阶段上下文，再以 compression_confirmed=true 回流到 ${validatorCheck.retry_target}。`
+            hint: `${validatorCheck.hint} ${COMPRESSION_GATE_HINT} 压缩完成后回流到 ${validatorCheck.retry_target}。`
           };
+        }
+        if (probe) {
+          return { ...validatorCheck, probe: true, retry: true };
         }
         this.store.transition(validatorCheck.retry_target, {
           history: {
@@ -661,13 +741,14 @@ export class PipelineEngine {
       return validatorCheck;
     }
 
-    if (validatorCheck.clear_convergence_round) {
+    if (validatorCheck.clear_convergence_round && !probe) {
       this.store.updateMetadata({ convergence_round: undefined });
     }
 
     // 当前阶段产物完整后再判断是否有下一步，确保终止阶段也受 outputs/verdict 门禁约束。
     const next = this.nextStep(current);
     if (!next) {
+      if (probe) return { ok: true, probe: true, complete: true, stage: current };
       const completed = this.store.completeCurrentStage({ history: { terminal: true } });
       if (!completed?.alreadyCompleted && current === 'verification') this._recordCompliance(current);
       return { ok: true, complete: true, stage: current, alreadyComplete: completed?.alreadyCompleted === true };
@@ -677,11 +758,13 @@ export class PipelineEngine {
       return {
         ok: false,
         error: `Stage "${current}" requires context compression before advancing.`,
-        hint: '已写入阶段 handoff 后，先调用宿主环境的 compress 压缩已结束阶段原始上下文，再以 compression_confirmed=true 调用 loom_advance_pipeline，或用 CLI --compression-confirmed。',
+        hint: COMPRESSION_GATE_HINT,
         compression_required: true,
         required_action: 'compress_closed_stage_context'
       };
     }
+
+    if (probe) return { ok: true, probe: true, from: current, to: next.id };
 
     // 检查下一阶段的前置条件（requires 在 next step 声明）
     const preCheck = checkPreconditions(this.specDir, next.requires ?? []);
@@ -701,6 +784,9 @@ export class PipelineEngine {
   approve() {
     const state = this.store.read();
     if (!state) return { ok: false, error: 'Pipeline not initialized', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
+    const steps = this.getSteps();
+    try { validateActiveContract(state, steps); }
+    catch (error) { return { ok: false, error: error.message }; }
 
     if (!this.isGate(state.current_stage)) {
       return { ok: false, error: `Stage "${state.current_stage}" is not a gate. No approval needed.`, hint: '当前阶段不是审批门禁，可以直接推进' };
@@ -712,9 +798,23 @@ export class PipelineEngine {
 
     const next = this.nextStep();
     if (!next) return { ok: false, error: 'No next step after gate', hint: '检查 workflow.yaml 中 gate 后的步骤配置' };
+    const readiness = checkIntentReadiness(this.specDir, { required: false });
+    if (!readiness.ok) return readiness;
 
-    const steps = this.getSteps();
     const currentStep = steps.find(s => s.id === state.current_stage);
+    if (state.workflow_contract?.version === 2) {
+      const outputs = checkStageOutputs(this.specDir, currentStep.outputs || []);
+      if (!outputs.ok) return { ok: false, error: `Approval outputs incomplete: ${[...outputs.missing, ...outputs.withPlaceholders].join(', ')}` };
+      const evidence = checkStepEvidence(currentStep, state.current_stage, this.specDir, this.worktreeRoot || this.projectRoot);
+      if (!evidence.ok) return evidence;
+      const preconditions = checkPreconditions(this.specDir, next.requires || []);
+      if (!preconditions.ok) return { ok: false, error: `Approval successor preconditions missing: ${preconditions.missing.join(', ')}` };
+    }
+    const validatorCheck = runAdvanceValidators({
+      stage: state.current_stage, step: currentStep, specDir: this.specDir,
+      projectRoot: this.projectRoot, worktreeRoot: this.worktreeRoot, store: this.store
+    });
+    if (!validatorCheck.ok) return validatorCheck;
     const approvalCheck = checkApprovalRequirements(this.specDir, currentStep);
     if (!approvalCheck.ok) {
       const reasons = [];
@@ -731,10 +831,15 @@ export class PipelineEngine {
       };
     }
     const approvalArtifacts = approvalArtifactPaths(currentStep, next, this.specDir);
-    const approvalFingerprints = fingerprintDeclaredPaths(approvalArtifacts, {
-      specDir: this.specDir,
-      projectRoot: this.projectRoot
-    });
+    let approvalFingerprints;
+    try {
+      approvalFingerprints = fingerprintDeclaredPaths(approvalArtifacts, {
+        specDir: this.specDir,
+        projectRoot: this.projectRoot
+      });
+    } catch (error) {
+      return { ok: false, error: `Cannot approve invalid input facts: ${error.message}` };
+    }
 
     this.store.transition(next.id, {
       history: {
@@ -757,8 +862,14 @@ export class PipelineEngine {
     }
 
     const steps = this.getSteps();
+    try { validateActiveContract(state, steps); }
+    catch (error) { return { ok: false, error: error.message }; }
     const valid = steps.find(s => s.id === targetStage);
     if (!valid) return { ok: false, error: `"${targetStage}" is not a valid stage`, hint: `可用阶段: ${steps.map(s => s.id).join(', ')}` };
+    if (targetStage === 'executing') {
+      const readiness = checkIntentReadiness(this.specDir);
+      if (!readiness.ok) return readiness;
+    }
 
     this.store.transition(targetStage, { history: { recovery_from: 'failed' } });
     return { ok: true, from: 'failed', to: targetStage };
@@ -806,6 +917,9 @@ export class PipelineEngine {
         outputs: currentStep.outputs || [],
         gate_verdict: currentStep.gate_verdict || null,
         evidence_required: currentStep.evidence_required === true,
+        runner_required: currentStep.runner_required === true,
+        validators: validatorIdsForStep(currentStep, currentStep.id),
+        required_reviewers: currentStep.required_reviewers || null,
         gate: currentStep.gate || null
       } : null,
       is_gate: this.isGate(),
@@ -816,6 +930,9 @@ export class PipelineEngine {
         requires: nextStep.requires || [],
         outputs: nextStep.outputs || [],
         gate_verdict: nextStep.gate_verdict || null,
+        runner_required: nextStep.runner_required === true,
+        validators: validatorIdsForStep(nextStep, nextStep.id),
+        required_reviewers: nextStep.required_reviewers || null,
         gate: nextStep.gate || null
       } : null,
       defaults: this.workflow?.defaults || {},

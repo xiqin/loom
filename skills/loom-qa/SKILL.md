@@ -28,7 +28,7 @@ QA 流水线（`pipeline_type: qa`）有 6 个阶段，每个阶段对应本 ski
 | -------------- | ---------------------------------- | ----------------------- |
 | `qa-analysis`  | 分析变更范围，确定测试矩阵         | `qa-analyst-prompt.md`  |
 | `qa-design`    | 生成/更新用例，旧用例转 deprecated | `qa-designer-prompt.md` |
-| `qa-approved`  | human-approval gate（自动）        | —                       |
+| `qa-approved`  | human-approval gate，等待明确确认 | —                       |
 | `qa-execution` | 跑自动化测试，生成手动 checklist   | `qa-executor-prompt.md` |
 | `qa-signoff`   | human-approval gate，测试人员签字  | —                       |
 | `qa-report`    | 汇总 → qa-report.md                | `qa-reporter-prompt.md` |
@@ -49,6 +49,8 @@ QA 流水线（`pipeline_type: qa`）有 6 个阶段，每个阶段对应本 ski
 loom run --type qa --spec-dir qa/$(date +%Y-%m-%d)+<target>
 
 # 推进各阶段
+# OpenCode：调用 loom_compact_closed_stage 后结束本回合，不要在同一回合加 --compression-confirmed
+# 其他宿主：仅在原生压缩确已执行后传此确认；否则记录限制，不伪造成功
 loom run --spec-dir qa/<target> --advance --compression-confirmed
 
 # 人工审批节点
@@ -67,4 +69,4 @@ loom run --spec-dir qa/<target> --verdict
 
 ## 完成条件
 
-QA 阶段产物和对应 `handoffs/<stage>.json` 均完成后，先压缩旧阶段原始测试过程和长日志，再带压缩确认推进状态机；`qa-report` 作为终止阶段也必须写入 `qa-report.md` 与 `handoffs/qa-report.json`。
+QA 阶段产物和对应 `handoffs/<stage>.json` 均完成后才处理压缩门禁。OpenCode 调用 `loom_compact_closed_stage` 并立刻结束本回合，工具返回不等于已压缩，插件见到 `session.compaction.ended` 后才推进。其他宿主实际支持原生压缩时才确认推进；不支持且工作流要求此门禁时报告限制并保持阻断，不把 handoff 等同已压缩。`qa-report` 终止阶段也必须写入 `qa-report.md` 与 `handoffs/qa-report.json`，但不通过该压缩工具推进。

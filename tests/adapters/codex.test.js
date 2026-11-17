@@ -18,7 +18,7 @@ afterEach(() => {
   } else {
     process.env.CODEX_HOME = ORIGINAL_CODEX_HOME;
   }
-  rmSync(TEST_DIR, { recursive: true, force: true });
+  rmSync(TEST_DIR, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 });
 
 describe('CodexAdapter', () => {

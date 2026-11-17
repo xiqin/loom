@@ -33,7 +33,7 @@ loom 是一个 AI 工程化框架，把需求、规范、上下文、执行过�
 | loom-writing-plans | `specs/<date+feature>/plan.md` | 分层拆解 task, +模型选择、类型一致性检查 |
 | loom-analyze-artifacts | `specs/<date+feature>/artifact-analysis.json` | planning 后审批前跨产物一致性只读分析 |
 | loom-using-git-worktrees | feature 分支 | 创建隔离分支, +测试基线验证 |
-| loom-subagent-driven-development | 源码 + 测试报告 | Subagent 派发 + 双重审查,独立模板文件、4种状态处理 |
+| loom-subagent-driven-development | 源码 + 测试报告 | 主执行者工作；按收益选择隔离，真实审查/回归与交接证据 |
 | loom-converge | `specs/<date+feature>/convergence-report.json` | executing 后 verification 前对照意图清单，missing/partial 回流 executing |
 | loom-omission-hunter | `specs/<date+feature>/findings/omission-hunter.json` | 只读对抗式审查，负空间检查（应存在但不存在） |
 | loom-verification-before-completion | 验证报告 | 完成前验证, +Spec覆盖、类型一致性、编译测试 |
@@ -45,7 +45,7 @@ loom 是一个 AI 工程化框架，把需求、规范、上下文、执行过�
 | ----------------- | ---------------------------------- |
 | loom-init-project | 项目初始化（扫描 + 生成宪章/记忆/入口） |
 | loom-router | 轻量入口路由（分流到 skill 或 pipeline selector，不写流水线状态） |
-| loom-pipeline-selector | 开发流水线步骤选择（确认后写入 dynamic_steps） |
+| loom-pipeline-selector | 事实评估后确定性选择步骤，明确确认后写入 dynamic_steps |
 | loom-using-loom | loom 框架使用指南（本 skill） |
 
 **通用 Skills：**
@@ -68,14 +68,15 @@ loom 是一个 AI 工程化框架，把需求、规范、上下文、执行过�
 <!-- /loom:generate:skills-catalog -->
 
 <!-- loom:generate:review-summary -->
-### 6 维审查
+### 7 维审查
 
 | 维度 | 关键检查项 |
 |------|----------|
 | 架构合规 | 是否遵循项目架构分层（从 constitution.md 读取）、是否存在跨层调用 |
-| 代码质量 | 是否使用了项目禁止的调试函数、SQL 是否参数化（防注入） |
-| 安全风险 | SQL 注入检查、认证/授权是否正确 |
-| 性能隐患 | N+1 查询检查、分页查询是否使用框架分页组件 |
-| 规范一致性 | 命名是否符合项目规范、响应格式是否统一 |
-| 变更影响范围 | 本次变更的函数、接口、类型是否被其他模块引用（codegraph 可用时查 codegraph_impact/codegraph_callers，否则用源码搜索补充判断）、公开接口的参数签名是否变化（新增必填参数、删除字段、类型变更） |
+| 代码质量 | 命名、职责和控制流是否便于人工理解及后续修改、是否沿用目标项目的错误处理、日志和配置约定 |
+| 安全风险 | 授权和输入验证是否与已批准需求一致、敏感信息是否进入源码、日志、报告或公开输出 |
+| 性能隐患 | 时间、内存、输出和并发是否符合项目的实际预算、循环内 IO、重复解析和资源生命周期是否形成热点 |
+| 规范一致性 | 命名是否符合项目规范、CLI、API、事件或组件输出是否遵循项目已有契约 |
+| 变更影响范围 | 使用当前实际可用的图工具或源码搜索识别变更的调用方和影响半径；明确不支持或索引过期的限制、公开接口的参数签名是否变化（新增必填参数、删除字段、类型变更） |
+| 复杂度与必要性 | 新增构造参数、接口、方法或转发层是否有当前生产调用方和独立业务理由、通用策略、插件或业务抽象是否对应至少两个真实生产场景；不是机械要求两个实现类 |
 <!-- /loom:generate:review-summary -->

@@ -1,13 +1,13 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { validatePlan } from '../../skills/loom-writing-plans/scripts/validate-plan.mjs';
 import { verifyArtifacts } from '../../skills/loom-verification-before-completion/scripts/verify-artifacts.mjs';
-import { validateRequirementsFile, updateBehaviorStatus, generateRequirementsFile } from '../../src/core/requirements.js';
+import { validateRequirementsFile, updateBehaviorStatus } from '../../src/core/requirements.js';
 import { validateTraceabilityFile } from '../../src/core/traceability.js';
 import { validateImplementationPacket, generateImplementationPacket } from '../../src/core/implementation-packets.js';
-import { buildReceipt, validateReceiptFile } from '../../src/core/receipts.js';
+import { buildReceipt } from '../../src/core/receipts.js';
 import { runParallelEvaluators } from '../../src/core/evaluators.js';
 
 const TMP_ROOT = join(import.meta.dirname, '__test_false_pass__');
@@ -58,7 +58,7 @@ body
 `);
     const result = validatePlan({ specDir });
     expect(result.ok).toBe(false);
-    expect(result.errors.some(e => e.includes('depends_on unknown task T9'))).toBe(true);
+    expect(result.errors.some(e => e.includes('Missing dependency T9'))).toBe(true);
   });
 
   it('F-003: blocks verification when traceability references missing test file', () => {

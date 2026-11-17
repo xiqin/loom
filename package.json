@@ -36,12 +36,15 @@
     "scripts/common.sh",
     "scripts/common.ps1",
     "plugin.mjs",
+    "server.js",
     "install.sh",
     "install.ps1",
     "uninstall.sh",
     "uninstall.ps1",
     "config/",
-    "docs/"
+    "templates/",
+    "docs/",
+    "benchmarks/"
   ],
   "engines": {
     "node": ">=22"
@@ -63,21 +66,40 @@
     "sync-version": "node scripts/sync-version.mjs",
     "sync-version:check": "node scripts/sync-version.mjs --check",
     "test:skills": "node skills/loom-writing-skills/scripts/lint-skills.mjs",
+    "lint": "node scripts/check-lint.mjs",
+    "format:check": "node scripts/check-format.mjs",
+    "typecheck": "tsc -p tsconfig.quality.json",
+    "check:dependencies": "node scripts/check-dependencies.mjs",
+    "check:guidance": "node scripts/check-guidance.mjs",
+    "check:dev": "node scripts/check-development.mjs",
+    "deliver:dev": "node scripts/deliver-development.mjs",
+    "quality": "npm run lint && npm run format:check && npm run typecheck && npm run check:dependencies && npm run check:guidance",
     "pretest": "node scripts/generate-incremental.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "audit:deps": "npm audit --audit-level=moderate",
     "audit:high": "npm audit --audit-level=high && node bin/loom.js policy check",
     "test:watch": "vitest",
     "prepack": "node scripts/generate-incremental.mjs --force && node scripts/generate-plugin-meta.mjs && node scripts/sync-version.mjs && npm test",
     "prepublishOnly": "node scripts/generate-incremental.mjs --force && node scripts/generate-plugin-meta.mjs && node scripts/sync-version.mjs && npm test"
   },
   "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "commander": "^14.0.0",
-    "js-yaml": "^4.2.0"
+    "cross-spawn": "^7.0.6",
+    "js-yaml": "^4.3.2"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.8",
-    "vitest": "^4.1.8"
+    "@types/cross-spawn": "6.0.6",
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.5",
+    "@vitest/coverage-v8": "^4.1.12",
+    "eslint": "10.13.0",
+    "globals": "17.13.0",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "vitest": "^4.1.12"
   },
   "mcpServers": {
     "loom": {

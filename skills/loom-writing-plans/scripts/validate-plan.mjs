@@ -5,6 +5,9 @@ import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractRequirementIds, validateRequirementsFile } from '../../../src/core/requirements.js';
 import { validateTraceabilityFile } from '../../../src/core/traceability.js';
+import {
+  parseTaskMetadata, taskStringList, normalizeTaskId, analyzeTaskDependencies, pathOverlaps
+} from '../../../src/core/task-scheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -97,14 +100,14 @@ export function validatePlan(options = {}) {
 }
 
 function checkTaskFile(name, content, errors, specRequirementIds, mappedRequirementIds, behaviorIdsByRequirement, mappedBehaviorIds) {
-  const taskId = basename(name, '.md').toUpperCase();
-  const metadata = { id: taskId, name, owns: [], depends_on: [], behavior_ids: [] };
+  const taskId = normalizeTaskId(name);
+  const metadata = { id: taskId, name, file: `tasks/${name}`, owns: [], reads: [], depends_on: [], behavior_ids: [] };
   const required = [
     [/Task\s+\d+|###\s*Task/i, 'task heading'],
     [/复杂度|Complexity/i, 'complexity'],
     [/依赖|Dependencies/i, 'dependencies'],
     [/涉及文件|Files/i, 'affected files'],
-    [/- \[ \]/, 'checklist steps'],
+    [/- \[[ xX]\]/, 'checklist steps'],
     [/测试|test/i, 'test instructions'],
     [/验收映射|Acceptance Mapping/i, 'acceptance mapping'],
   ];
@@ -116,18 +119,30 @@ function checkTaskFile(name, content, errors, specRequirementIds, mappedRequirem
   }
 
 
-  const frontmatter = content.match(/^---\s*\n([\s\S]*?)\n---/m)?.[1];
-  if (!frontmatter) {
+  let frontmatter;
+  try { frontmatter = parseTaskMetadata(content); }
+  catch (error) {
+    errors.push(`tasks/${name}: ${error.message}`);
+    return metadata;
+  }
+  if (frontmatter === null) {
     errors.push(`tasks/${name} missing YAML frontmatter`);
     return metadata;
   }
   for (const key of ['owns', 'reads', 'depends_on', 'requirements', 'complexity']) {
-    if (!new RegExp(`^${key}\\s*:`, 'm').test(frontmatter)) errors.push(`tasks/${name} missing frontmatter field ${key}`);
+    if (!Object.hasOwn(frontmatter, key)) errors.push(`tasks/${name} missing frontmatter field ${key}`);
   }
-  metadata.owns = parseFrontmatterList(frontmatter, 'owns');
-  metadata.depends_on = parseFrontmatterList(frontmatter, 'depends_on').map(id => id.toUpperCase());
-  metadata.behavior_ids = parseFrontmatterList(frontmatter, 'behavior_ids');
-  const requirementList = parseFrontmatterList(frontmatter, 'requirements');
+  metadata.owns = frontmatter.owns || [];
+  metadata.reads = frontmatter.reads || [];
+  metadata.depends_on = frontmatter.depends_on || [];
+  let requirementList;
+  try {
+    metadata.behavior_ids = taskStringList(frontmatter, 'behavior_ids') || [];
+    requirementList = taskStringList(frontmatter, 'requirements') || [];
+  } catch (error) {
+    errors.push(`tasks/${name}: ${error.message}`);
+    return metadata;
+  }
   if (requirementList.length === 0) errors.push(`tasks/${name} requirements must not be empty`);
   for (const id of requirementList) {
     mappedRequirementIds.add(id);
@@ -135,7 +150,7 @@ function checkTaskFile(name, content, errors, specRequirementIds, mappedRequirem
     else if (specRequirementIds.size > 0 && !specRequirementIds.has(id)) errors.push(`tasks/${name} references unknown spec requirement ${id}`);
   }
   const knownBehaviorIds = new Set(Object.values(behaviorIdsByRequirement).flat());
-  if (knownBehaviorIds.size > 0 && !/^behavior_ids\s*:/m.test(frontmatter)) {
+  if (knownBehaviorIds.size > 0 && !Object.hasOwn(frontmatter, 'behavior_ids')) {
     errors.push(`tasks/${name} missing frontmatter field behavior_ids`);
   }
   if (knownBehaviorIds.size > 0 && metadata.behavior_ids.length === 0) {
@@ -155,68 +170,10 @@ function checkBehaviorTaskClosure(behaviorIdsByRequirement, mappedBehaviorIds, e
   }
 }
 
-function parseFrontmatterList(frontmatter, key) {
-  const inline = frontmatter.match(new RegExp(`^${key}\\s*:\\s*\\[([^\\]]*)\\]`, 'm'))?.[1];
-  if (inline !== undefined) return splitListItems(inline);
-
-  const block = frontmatter.match(new RegExp(`^${key}\\s*:\\s*\\n((?:\\s+-\\s*[^\\n]+\\n?)+)`, 'm'))?.[1];
-  if (!block) return [];
-  return block
-    .split('\n')
-    .map(line => line.match(/^\s+-\s*(.+?)\s*$/)?.[1])
-    .filter(Boolean)
-    .map(cleanListItem)
-    .filter(Boolean);
-}
-
-function splitListItems(value) {
-  return value.split(',').map(cleanListItem).filter(Boolean);
-}
-
-function cleanListItem(value) {
-  return value.trim().replace(/^['"]|['"]$/g, '');
-}
-
 function checkTaskGraph(taskMetadata, errors) {
-  const tasksById = new Map(taskMetadata.map(task => [task.id, task]));
-  for (const task of taskMetadata) {
-    for (const dependency of task.depends_on) {
-      if (!/^T\d+$/.test(dependency)) {
-        errors.push(`tasks/${task.name} has invalid depends_on id ${dependency}`);
-      } else if (!tasksById.has(dependency)) {
-        errors.push(`tasks/${task.name} depends_on unknown task ${dependency}`);
-      }
-    }
-  }
-
-  const visiting = new Set();
-  const visited = new Set();
-  const reportedCycles = new Set();
-
-  function visit(task, path) {
-    if (visited.has(task.id)) return;
-    const cycleStart = path.indexOf(task.id);
-    if (cycleStart !== -1) {
-      const cycle = [...path.slice(cycleStart), task.id];
-      const key = cycle.join(' -> ');
-      if (!reportedCycles.has(key)) {
-        errors.push(`task dependency graph contains a cycle: ${key}`);
-        reportedCycles.add(key);
-      }
-      return;
-    }
-    if (visiting.has(task.id)) return;
-
-    visiting.add(task.id);
-    for (const dependency of task.depends_on) {
-      const dependencyTask = tasksById.get(dependency);
-      if (dependencyTask) visit(dependencyTask, [...path, task.id]);
-    }
-    visiting.delete(task.id);
-    visited.add(task.id);
-  }
-
-  for (const task of taskMetadata) visit(task, []);
+  const result = analyzeTaskDependencies(taskMetadata);
+  errors.push(...result.errors);
+  if (result.cycle) errors.push(`task dependency graph contains a cycle: ${result.cycle.join(' -> ')}`);
 }
 
 function checkOwnedFileConflicts(taskMetadata, errors) {
@@ -232,6 +189,16 @@ function checkOwnedFileConflicts(taskMetadata, errors) {
   for (const [ownedFile, owners] of ownersByFile) {
     if (owners.length > 1) {
       errors.push(`owned file ${ownedFile} is declared by multiple tasks: ${owners.join(', ')}`);
+    }
+  }
+  const declarations = [...ownersByFile];
+  for (let i = 0; i < declarations.length; i++) {
+    for (let j = i + 1; j < declarations.length; j++) {
+      const [left, leftOwners] = declarations[i];
+      const [right, rightOwners] = declarations[j];
+      if (!pathOverlaps(left, right)) continue;
+      const owners = [...new Set([...leftOwners, ...rightOwners])];
+      if (owners.length > 1) errors.push(`owned paths ${left} and ${right} overlap across tasks: ${owners.join(', ')}`);
     }
   }
 }

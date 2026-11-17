@@ -13,11 +13,13 @@ user-invocable: true
 - `.loom/` 是唯一长期维护点，存放项目原则、结构化记忆和 workflow。
 - `AGENTS.md` 是 Codex/OpenCode 等通用 agent 的标准入口。
 - Claude、Cursor、Copilot 只接收薄 wrapper 或规则副本，避免多处规则漂移。
+- 所有角色都生成 `.loom/contexts/agent-workflow.md`，常驻入口只保留索引和关键约束；详细流程按需读取。
 - 初始化尽量自动化；不确定的信息用 `[TODO]` 标记，交给用户确认。
 
 ## 触发条件
 
 用户只需要说 `/loom-init-project`、`初始化项目` 或 `扫描项目生成配置`。
+用户明确要求不初始化 `.loom` 时不触发本 skill，不因配置缺失自行生成。
 
 ## 内部执行方式
 
@@ -108,12 +110,11 @@ CLI 可选参数：
   rules/product.md                        # 选择 pm 角色时
   rules/constitution.md                   # 选择 dev 角色时
   contexts/subagent-context.md            # 选择 dev 角色时
+  contexts/agent-workflow.md              # 所有角色，短入口引用的按需指南
 AGENTS.md                       # 选择 Codex/OpenCode/Claude Code 时
 CLAUDE.md               # 选择 Claude Code 时
 .cursor/rules/loom.mdc                  # 检测到 Cursor 时
-.cursor/rules/loom-session-init.mdc     # Cursor 等价 session-start hook（新增）
 .github/copilot-instructions.md         # 检测到 GitHub Copilot 时
-.github/workflows/loom-verify.yml       # 可选：CI 规范门禁（询问用户是否生成）
 ```
 
 ## 人工检查清单
@@ -125,6 +126,7 @@ CLAUDE.md               # 选择 Claude Code 时
 3. 【pm】`.loom/rules/product.md` 中 5 项产品上下文已填，无残留 `{{...}}` 占位符。
 4. `.loom/memory/MEMORY.md` 是否有需要保留的用户偏好、踩坑和长期决策。
 5. 入口文件是否轻量：它们应该指向 `.loom/`，不要复制大段规则。
+6. `.loom/contexts/agent-workflow.md` 确实存在且入口可定位；初始化不自动证明宿主 hook、CI、只读或压缩能力。
 
 ## 约束
 

@@ -39,6 +39,8 @@ user-invocable: true
 
 读取 `specs/<date+feature>/spec.md`、`specs/<date+feature>/requirements.json`、必要时的 `specs/<date+feature>/handoffs/brainstorming.json`。禁止重新展开用户已显式确定的 behavior；只补充缺失维度或细化占位 description。
 
+v2 账本保留已确认的 `intent`、原文版本、例子、非目标和不变量；展开行为不得把推断改标为用户明确要求。先运行 `loom intent check --spec-dir <dir>`；关键未决问题、未批准推断或来源过期时返回 brainstorming 确认，不自行补业务规则。
+
 ### Step 2：按需求类型确定必需维度
 
 对每个 REQ，根据其 `types` 与 `required_categories`，合并出必须覆盖的 `category` 集合：

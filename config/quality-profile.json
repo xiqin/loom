@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "id": "loom-node-quality",
+  "stack": "Node.js CLI and engineering runtime",
+  "scope": [
+    "src/core/benchmark-completion.js",
+    "src/core/benchmark-transcript.js",
+    "src/core/benchmark-codex-rpc.js",
+    "src/core/benchmark-opencode-session.js",
+    "src/core/benchmark-opencode-trace.js",
+    "src/core/benchmark-diagnostics.js",
+    "src/core/benchmark-diagnostic-contracts.d.ts",
+    "src/core/benchmark-recovery.js",
+    "src/core/benchmark-review-contracts.d.ts",
+    "src/core/benchmark-review-pack.js",
+    "src/core/benchmark-review-session.js",
+    "src/commands/benchmark-review.js",
+    "skills/loom-writing-plans/scripts/validate-plan.mjs",
+    "src/core/host-smoke-contracts.d.ts",
+    "src/core/codex-smoke-session.js",
+    "src/core/host-smoke.js",
+    "src/commands/host-smoke.js",
+    "src/core/code-snapshot.js",
+    "src/core/receipt-contract.js",
+    "src/core/quality-profile.js",
+    "src/core/quality-runner.js",
+    "src/core/quality-contracts.d.ts",
+    "src/commands/quality.js",
+    "src/core/failure-signal-contracts.d.ts",
+    "src/core/failure-signals.js",
+    "src/commands/failure-signals.js",
+    "src/core/benchmark-contracts.d.ts",
+    "src/core/benchmark-corpus.js",
+    "src/core/benchmark-workspace.js",
+    "src/core/benchmark-process.js",
+    "src/core/benchmark-sandbox.js",
+    "src/core/benchmark-runner.js",
+    "src/core/benchmark-report.js",
+    "src/core/benchmark-plan.js",
+    "src/commands/benchmark.js",
+    "scripts/check-lint.mjs",
+    "scripts/check-format.mjs",
+    "scripts/check-dependencies.mjs",
+    "scripts/check-guidance.mjs",
+    "scripts/lib/review-guidance.mjs",
+    "skills/loom-init-project/scripts/init-project.mjs"
+  ],
+  "config_files": [
+    "config/benchmark-desktop.schema.json",
+    "config/benchmark-session.schema.json",
+    "config/benchmark-diagnostics.schema.json",
+    "config/benchmark-review.schema.json",
+    "config/maintenance-rubric.json",
+    "config/host-smoke.schema.json",
+    "package.json",
+    "package-lock.json",
+    "eslint.config.js",
+    ".prettierrc.json",
+    "tsconfig.quality.json",
+    "vitest.config.js",
+    "config/quality-adoption.json",
+    "config/lint-baseline.json",
+    "config/architecture-policy.json",
+    "config/quality-profile.schema.json",
+    "config/quality-report.schema.json",
+    "config/review.schema.json",
+    "config/review-contract.schema.json",
+    "config/failure-signals.schema.json",
+    "config/benchmark.schema.json",
+    "benchmarks/development.json",
+    "benchmarks/holdout.json",
+    "config/templates.schema.json",
+    "config/shared-rules.json",
+    "config/model-selection.schema.json",
+    "config/pipeline.schema.json",
+    "templates/agents.md",
+    "templates/agent-workflow.md",
+    "templates/workflow.yaml"
+  ],
+  "checks": [
+    { "id": "lint", "category": "lint", "command": "npm", "args": ["run", "lint"] },
+    { "id": "format", "category": "format", "command": "npm", "args": ["run", "format:check"] },
+    { "id": "types", "category": "typecheck", "command": "npm", "args": ["run", "typecheck"] },
+    {
+      "id": "tests",
+      "category": "test",
+      "command": "npm",
+      "args": ["run", "test:coverage"],
+      "timeout_ms": 600000
+    },
+    {
+      "id": "security",
+      "category": "security",
+      "command": "npm",
+      "args": ["audit", "--audit-level=moderate"]
+    },
+    {
+      "id": "architecture",
+      "category": "architecture",
+      "command": "npm",
+      "args": ["run", "check:dependencies"]
+    },
+    {
+      "id": "guidance",
+      "category": "architecture",
+      "command": "npm",
+      "args": ["run", "check:guidance"]
+    }
+  ],
+  "not_applicable": [],
+  "rules": [
+    {
+      "id": "lint-ratchet",
+      "kind": "mechanical",
+      "severity": "error",
+      "source": "docs/quality-profiles.md",
+      "guidance": "No new diagnostics; existing debt is allowed only for byte-identical files.",
+      "check_id": "lint"
+    },
+    {
+      "id": "adopted-format",
+      "kind": "mechanical",
+      "severity": "error",
+      "source": "docs/quality-profiles.md",
+      "guidance": "The explicit adoption list uses one pinned formatter.",
+      "check_id": "format"
+    },
+    {
+      "id": "boundary-types",
+      "kind": "mechanical",
+      "severity": "error",
+      "source": "docs/quality-profiles.md",
+      "guidance": "Strict JSDoc checking applies to the declared checked boundaries, not unannotated legacy imports.",
+      "check_id": "types"
+    },
+    {
+      "id": "dependency-direction",
+      "kind": "mechanical",
+      "severity": "error",
+      "source": "docs/architecture.md",
+      "guidance": "Reject static cycles, new forbidden edges and unreviewed dynamic imports.",
+      "check_id": "architecture"
+    },
+    {
+      "id": "human-maintainability",
+      "kind": "human",
+      "severity": "error",
+      "source": "docs/quality-profiles.md",
+      "guidance": "Review naming, responsibility, control flow, abstraction necessity, error recovery and test readability with concrete references."
+    }
+  ],
+  "examples": [
+    {
+      "path": "src/core/quality-profile.js",
+      "purpose": "Typed profile boundary with explicit invalid-input failures.",
+      "rule_ids": ["boundary-types", "human-maintainability"]
+    },
+    {
+      "path": "src/core/policy-artifacts.js",
+      "purpose": "Small concrete artifact boundary using real files and canonical path checks.",
+      "rule_ids": ["human-maintainability"]
+    },
+    {
+      "path": "src/core/report-verdict.js",
+      "purpose": "Focused parsing without a test-only abstraction layer.",
+      "rule_ids": ["human-maintainability"]
+    }
+  ],
+  "exceptions": []
+}

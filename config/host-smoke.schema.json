@@ -1,0 +1,115 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Non-inference Codex host smoke",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "run_id",
+    "started_at",
+    "finished_at",
+    "status",
+    "checks",
+    "tools",
+    "host_user_agent",
+    "sessions",
+    "errors",
+    "actual_agent_runs",
+    "human_review",
+    "authority",
+    "task_context_recovery"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "codex-non-inference-host-smoke" },
+    "run_id": { "type": "string", "pattern": "^HOST-[a-f0-9-]{36}$" },
+    "started_at": { "type": "string", "minLength": 1 },
+    "finished_at": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["failed", "insufficient_evidence"] },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "installation",
+        "discovery",
+        "tool_call",
+        "read_only",
+        "metadata_recovery",
+        "approval"
+      ],
+      "properties": {
+        "installation": { "$ref": "#/definitions/check" },
+        "discovery": { "$ref": "#/definitions/check" },
+        "tool_call": { "$ref": "#/definitions/check" },
+        "read_only": { "$ref": "#/definitions/check" },
+        "metadata_recovery": { "$ref": "#/definitions/check" },
+        "approval": { "$ref": "#/definitions/check" }
+      }
+    },
+    "tools": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "host_user_agent": { "type": ["string", "null"] },
+    "sessions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": { "$ref": "#/definitions/session" }
+    },
+    "errors": { "type": "array", "items": { "type": "string" } },
+    "actual_agent_runs": { "const": 0 },
+    "human_review": { "const": "not_assessed" },
+    "authority": { "const": "local-host-observation-not-protected-attestation" },
+    "task_context_recovery": { "const": "not_assessed" }
+  },
+  "definitions": {
+    "check": {
+      "type": "object",
+      "required": ["state", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["observed", "failed", "unavailable", "not_observed"] },
+        "detail": { "type": "string", "minLength": 1 }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "args",
+        "cwd",
+        "started_at",
+        "finished_at",
+        "transcript_file",
+        "transcript_sha256",
+        "stdout_file",
+        "stdout_sha256",
+        "stderr_file",
+        "stderr_sha256",
+        "exit_code",
+        "signal",
+        "error",
+        "cleanup_closed",
+        "server_requests_declined"
+      ],
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "cwd": { "type": "string", "minLength": 1 },
+        "started_at": { "type": "string", "minLength": 1 },
+        "finished_at": { "type": "string", "minLength": 1 },
+        "transcript_file": { "type": "string", "pattern": "^session-[12]/protocol\\.jsonl$" },
+        "transcript_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stdout_file": { "type": "string", "pattern": "^session-[12]/stdout\\.log$" },
+        "stdout_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stderr_file": { "type": "string", "pattern": "^session-[12]/stderr\\.log$" },
+        "stderr_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "exit_code": { "type": ["integer", "null"] },
+        "signal": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] },
+        "cleanup_closed": { "type": "boolean" },
+        "server_requests_declined": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
