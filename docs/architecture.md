@@ -351,7 +351,9 @@ specs/2026-05-27+user-auth/
 handoff 是跨阶段、跨 task 的事实导航入口：阶段结束写 `handoffs/<stage>.json`，
 task 完成写 `handoffs/<task-id>.json`，由实际可用的 CLI/MCP 正常 API 发布。
 state-store 刷新 progress 摘要；status 只允许 done、partial、blocked、failed。
-Handoff 不证明宿主已压缩。只有真正执行原生压缩后才确认 compression_confirmed；
+Handoff 不证明宿主已压缩。只有真正执行原生压缩后才确认 compression_confirmed。
+OpenCode 的 `loom_compact_closed_stage` 返回只表示请求已受理；插件在
+`session.compaction.ended` 之后才以见证者身份推进，同一回合不能声明已压缩。
 没有该能力而当前 workflow 要求此门禁时报告阻断，不把只写了交接等同于已压缩。
 
 ### 结构化记忆

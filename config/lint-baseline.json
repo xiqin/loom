@@ -475,33 +475,33 @@
     },
     {
       "file": "src/core/pipeline-engine.js",
-      "sha256": "2d9068ccfc85b847e41a9305dc1b16bd151ff93e634f9f2dbe8be6684a876fd0",
+      "sha256": "8cdfe444a5a1b369b1e92d6199f19f26e8511e2079b0f20089b9149d450e141a",
       "diagnostics": [
         {
           "rule": "no-unused-vars",
           "severity": 2,
-          "line": 335,
+          "line": 336,
           "column": 11,
           "message": "'result' is assigned a value but never used."
         },
         {
           "rule": "complexity",
           "severity": 1,
-          "line": 553,
+          "line": 554,
           "column": 3,
           "message": "Method 'initialize' has a complexity of 28. Maximum allowed is 25."
         },
         {
           "rule": "complexity",
           "severity": 1,
-          "line": 639,
+          "line": 641,
           "column": 3,
-          "message": "Method 'advance' has a complexity of 38. Maximum allowed is 25."
+          "message": "Method 'advance' has a complexity of 43. Maximum allowed is 25."
         },
         {
           "rule": "no-empty",
           "severity": 2,
-          "line": 989,
+          "line": 997,
           "column": 13,
           "message": "Empty block statement."
         }
@@ -729,12 +729,12 @@
     },
     {
       "file": "src/mcp/tools.js",
-      "sha256": "107761d85f779273a7da987730daf2776987a18dbddb5fe531bbe8771a4d7e2a",
+      "sha256": "0e4e8fa5f0ee0adef875086c0d362f6a811af27f23cdde7b7be6554b964da94e",
       "diagnostics": [
         {
           "rule": "complexity",
           "severity": 1,
-          "line": 825,
+          "line": 826,
           "column": 8,
           "message": "Async function 'executeToolCall' has a complexity of 104. Maximum allowed is 25."
         }

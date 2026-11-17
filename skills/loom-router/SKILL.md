@@ -81,7 +81,7 @@ user-invocable: true
 ### Step 4：给出上下文卫生建议
 
 - 当前澄清链路、同一 bug 的反馈环、同一小任务：继续当前会话。
-- 阶段结束先写 handoff；宿主原生压缩实际可用时再调用，不可用时报告工作流门禁限制，不伪造压缩确认。
+- 阶段结束先写 handoff。OpenCode 调用 `loom_compact_closed_stage` 后立刻结束本回合，工具返回不等于已压缩。其他宿主在原生压缩实际可用时再确认推进；不可用时报告工作流门禁限制，不伪造压缩确认。
 - 每个独立 issue 实现、prototype 探索、并行 subagent、高风险实验、严重上下文污染：开 fresh session 或隔离 subagent。
 
 ## 输出格式

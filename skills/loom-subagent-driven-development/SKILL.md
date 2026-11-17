@@ -239,4 +239,4 @@ planning 阶段只负责把 `requirements.json` 中的 REQ 与 behaviors 映射�
 
 ## 完成条件
 
-全部 task、所需真实审查和测试报告通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。报告区分本地自审、独立审查和外部可信收据；不能把同一执行者换角色名当作独立证据。宿主实际支持时再执行原生压缩；不支持时保存 handoff 并报告门禁限制，不伪造 compression_confirmed。
+全部 task、所需真实审查和测试报告通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。报告区分本地自审、独立审查和外部可信收据；不能把同一执行者换角色名当作独立证据。OpenCode 调用 `loom_compact_closed_stage` 并立刻结束本回合；工具返回不等于已压缩，插件只在 `session.compaction.ended` 之后推进。其他宿主实际执行原生压缩后，才以 compression_confirmed 确认。宿主不支持时保存 handoff 并报告门禁限制，不伪造 compression_confirmed。

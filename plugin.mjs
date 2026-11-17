@@ -3,6 +3,15 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { STAGE_COMPACTION_TOOL } from './src/core/compression-guidance.js';
+import {
+  inspectClosedStageCompression,
+  advanceWitnessedStage,
+  classifyCompactionEvent,
+  continuationText,
+  failureText,
+  acceptedCompactionText,
+} from './src/core/opencode-stage-compaction.js';
 
 const _require = createRequire(import.meta.url);
 const { checkProject, formatReport } = _require('./hooks/handlers/health-check.cjs');
@@ -140,6 +149,114 @@ async function surfaceReport(ctx, lines) {
   for (const line of lines) console.log(`[loom] ${line}`);
 }
 
+function compactionContent(text) {
+  return { content: text };
+}
+
+async function projectRootFor(ctx, context, sessionID) {
+  const direct = context?.directory || context?.location?.directory;
+  if (typeof direct === 'string' && direct.trim()) return direct;
+  if (typeof ctx.session?.get !== 'function') return null;
+  const session = await ctx.session.get({ sessionID });
+  return session?.location?.directory || null;
+}
+
+async function say(ctx, sessionID, text) {
+  if (!text || typeof ctx.session?.prompt !== 'function') {
+    console.log(`[loom] ${text}`);
+    return;
+  }
+  try {
+    await ctx.session.prompt({ sessionID, text, delivery: 'queue' });
+  } catch (err) {
+    console.log(`[loom] ${text}`);
+    console.log(`[loom] continuation prompt failed: ${err?.message || err}`);
+  }
+}
+
+function registerStageCompactionTool(ctx, pending) {
+  if (typeof ctx?.tool?.transform !== 'function') return Promise.resolve();
+  return Promise.resolve()
+    .then(() => ctx.tool.transform((editor) => {
+    editor.add({
+      name: STAGE_COMPACTION_TOOL,
+      description: '请求 OpenCode 对当前会话做原生压缩，供已结束的 loom 阶段过门禁。成功只表示请求已受理，压缩尚未发生。调用后必须立刻结束本回合，禁止设置 compression_confirmed，禁止再调用 loom_advance_pipeline。插件见到 session.compaction.ended 后才会推进并继续下一阶段。',
+      input: {
+        type: 'object',
+        properties: {
+          spec_dir: { type: 'string', description: 'specs/<name> 或 qa/<name>，相对项目根目录' },
+        },
+        required: ['spec_dir'],
+        additionalProperties: false,
+      },
+      execute: async (input, context) => {
+        const sessionID = context?.sessionID;
+        if (!sessionID) {
+          return compactionContent('宿主没有提供 sessionID，不能请求原生压缩，也不要伪造 compression_confirmed。');
+        }
+        if (pending.has(sessionID)) {
+          return compactionContent(`本会话的阶段压缩已请求，压缩尚未完成。立刻结束本回合，不要调用 loom_advance_pipeline，不要把 compression_confirmed 设为真。`);
+        }
+        let projectRoot;
+        try {
+          projectRoot = await projectRootFor(ctx, context, sessionID);
+        } catch (err) {
+          return compactionContent(`无法读取会话目录，未请求压缩：${err?.message || err}`);
+        }
+        if (!projectRoot) {
+          return compactionContent('无法解析会话目录，未请求压缩，也不要伪造 compression_confirmed。');
+        }
+        let gate;
+        try {
+          gate = inspectClosedStageCompression(projectRoot, input?.spec_dir);
+        } catch (err) {
+          return compactionContent(`不能请求压缩：${err?.message || err}`);
+        }
+        if (!gate.ok) return compactionContent(gate.message);
+        if (typeof ctx.session?.compact !== 'function') {
+          return compactionContent('当前宿主没有 session.compact，不能请求原生压缩。不要伪造 compression_confirmed。');
+        }
+        let admitted;
+        try {
+          admitted = await ctx.session.compact({ sessionID });
+        } catch (err) {
+          return compactionContent(`宿主压缩请求失败：${err?.message || err}。没有推进阶段，不要伪造 compression_confirmed。`);
+        }
+        pending.set(sessionID, {
+          sessionID,
+          projectRoot: gate.projectRoot,
+          specDir: gate.specDir,
+          stage: gate.stage,
+          requestedAt: Date.now(),
+          compactID: admitted?.id || admitted?.data?.id || null,
+        });
+        return compactionContent(acceptedCompactionText(gate.stage));
+      },
+    });
+    }))
+    .catch((err) => {
+      console.log(`[loom] stage compaction tool skipped: ${err?.message || err}`);
+    });
+}
+
+async function onCompactionEvent(ctx, event, pending) {
+  const data = event?.data || event?.properties || {};
+  const record = data.sessionID ? pending.get(data.sessionID) : null;
+  const kind = classifyCompactionEvent(event, record);
+  if (kind === 'ignore' || !record) return;
+  pending.delete(record.sessionID);
+  try {
+    if (kind === 'fail') {
+      await say(ctx, record.sessionID, failureText(record, event));
+      return;
+    }
+    const advance = await advanceWitnessedStage(record);
+    await say(ctx, record.sessionID, continuationText(record, advance));
+  } catch (err) {
+    await say(ctx, record.sessionID, `宿主压缩事件已收到，但后续推进失败：${err?.message || err}。不要伪造 compression_confirmed。`);
+  }
+}
+
 async function onSessionEvent(ctx, raw, checkedSessions) {
   const { event, directory } = unwrapEvent(raw);
   if (!event || typeof event.type !== 'string') return;
@@ -165,13 +282,17 @@ const plugin = {
     syncPackage(packageDirFrom(ctx), log);
 
     const checkedSessions = new Set();
+    const pendingCompaction = new Map();
     const controller = new AbortController();
+    await registerStageCompactionTool(ctx, pendingCompaction);
 
     if (typeof ctx?.event?.subscribe === 'function') {
       void (async () => {
         try {
-          for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
-            await onSessionEvent(ctx, event, checkedSessions);
+          for await (const raw of ctx.event.subscribe({ signal: controller.signal })) {
+            await onSessionEvent(ctx, raw, checkedSessions);
+            const { event } = unwrapEvent(raw);
+            await onCompactionEvent(ctx, event, pendingCompaction);
           }
         } catch (err) {
           if (controller.signal.aborted || err?.name === 'AbortError') return;

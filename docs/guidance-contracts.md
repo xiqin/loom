@@ -52,6 +52,7 @@ The current index CLI delegates to CodeGraph only; other graph declarations
 are not automatically implemented by that command.
 
 Native compaction must actually happen before claiming compression_confirmed.
+On OpenCode, `loom_compact_closed_stage` only admits the request. The tool result is not compaction, and the same turn must not set compression_confirmed; the plugin advances only after `session.compaction.ended`.
 When a host lacks it, preserve a compact handoff and explain the limitation;
 an active workflow requiring that unavailable operation remains blocked until
 an explicit supported host/workflow migration is chosen. The framework does

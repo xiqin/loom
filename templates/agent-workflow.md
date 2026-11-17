@@ -64,7 +64,10 @@
 - `gate: human-approval` 必须等待明确审批；所需反馈必须是真实审查结论，
   不为清除门禁补一行 PASS。要求 runner/reviewer/ownership 的 gate 不因 approve 被绕过。
 - outputs 声明阶段 handoff 时，先写 handoff/checkpoint，再执行宿主实际支持的
-  原生压缩，之后才用 `--compression-confirmed` 或对应真实 API 确认推进。
+  原生压缩。OpenCode 调用 `loom_compact_closed_stage` 后必须立刻结束本回合；
+  该工具返回只表示请求已受理，插件在 `session.compaction.ended` 之后才推进。
+  其他宿主压缩完成后，才用 `--compression-confirmed` 或对应真实 API 确认推进。
+  同一回合不能既请求压缩又把 compression_confirmed 设为真。
 - checkpoint 本身只写紧凑事实，不证明宿主压缩，也不是推进操作。
 - 无原生压缩时先保存 handoff，按该索引重新加载当前批准事实；当前状态机仍要求
   原生压缩确认的阶段保持阻断，说明需切换宿主或显式迁移工作流。不要伪造确认、

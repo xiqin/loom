@@ -326,7 +326,7 @@ specs/<date+feature>/
 | loom_get_skill_context | context | skill?, section? | L0 摘要或 L1 全文 | 渐进式披露技能文件 |
 | loom_get_project_status | pipeline | spec_dir | 流水线状态 | 获取项目 loom 状态 |
 | loom_get_pipeline_context | pipeline | spec_dir | StageContext 对象 | 获取当前阶段上下文 |
-| loom_advance_pipeline | pipeline | spec_dir, project_root?, compression_confirmed? | AdvanceResult | 压缩确认后推进流水线（加锁） |
+| loom_advance_pipeline | pipeline | spec_dir, project_root?, compression_confirmed? | AdvanceResult | 其他宿主压缩确认后推进（加锁）。OpenCode 不在工具返回当回合设置 compression_confirmed |
 | loom_approve_gate | pipeline | spec_dir | transition 结果 | 通过人工审批门禁（加锁） |
 | loom_update_task_state | pipeline | spec_dir, task_id, status | 更新结果 | 更新任务状态 |
 | loom_select_pipeline | pipeline | request, spec_dir?, initialize? | 选择结果；initialize=true 时写入 dynamic_steps | AI 自主流程选择（规则短路 / AI / 兜底） |
@@ -443,7 +443,9 @@ specs/<date+feature>/
 
 step.outputs 声明 `handoffs/<stage>.json` 时，先写对应 handoff；终止阶段同样校验 outputs。
 仅当宿主确实支持并执行原生压缩后，才以 `compression_confirmed=true` 或
-`--compression-confirmed` 确认。checkpoint 只写交接，不证明压缩；宿主不支持且当前
+`--compression-confirmed` 确认。OpenCode 改为调用 `loom_compact_closed_stage` 并立刻结束本回合；
+工具返回只表示已受理，插件见到 `session.compaction.ended` 后才推进，不能在同一回合声明已压缩。
+checkpoint 只写交接，不证明压缩；宿主不支持且当前
 流程要求此门禁时保持阻断，报告需切换宿主或显式迁移，不能伪造确认或删除 output 绕过。
 未声明 handoff output 的阶段不触发该确认门禁；此 flag 不是运行时能力认证。
 
@@ -480,7 +482,7 @@ engine.advance() 执行检查（严格顺序）：
 | human-approval | step.gate: human-approval | approved, spec-approved, qa-approved, qa-signoff | 用户执行 --approve |
 | gate_verdict | step.gate_verdict: \<filename\> | executing(test-report.md), verification(verify-report.md) | 报告 verdict === PASS |
 | 产物完整性 | step.outputs + checkStageOutputs() | 所有阶段 | 文件存在 + 无占位符 |
-| 上下文压缩 | step.outputs 含 handoffs/&lt;stage&gt;.json | 阶段推进前 | 宿主 AI 调用 compress 后传 `compression_confirmed=true` |
+| 上下文压缩 | step.outputs 含 handoffs/&lt;stage&gt;.json | 阶段推进前 | OpenCode：`loom_compact_closed_stage` 受理后结束回合，插件见证 `session.compaction.ended` 才推进。其他宿主执行 compress 后传 `compression_confirmed=true`。工具返回不等于已压缩 |
 | 前置条件 | step.requires + checkPreconditions() | 阶段入口 | 文件/目录存在 |
 
 **占位符检测规则**：`TBD`, `TODO`, `FIXME`, `XXX`（大小写敏感），`implement later`, `fill in details`, `placeholder text`（大小写不敏感），`{{VAR}}`（未渲染模板变量）。

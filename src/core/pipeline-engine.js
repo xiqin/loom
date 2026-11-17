@@ -38,6 +38,7 @@ import {
   isReportPassing,
   inferStageFromArtifacts
 } from './artifact-checker.js';
+import { COMPRESSION_GATE_HINT } from './compression-guidance.js';
 
 const CONTEXT_PRESERVE = [
   'spec.md',
@@ -633,10 +634,11 @@ export class PipelineEngine {
 
   /**
    * 尝试推进到下一阶段
-   * @param {{ compressionConfirmed?: boolean }} [opts]
+   * @param {{ compressionConfirmed?: boolean, probe?: boolean }} [opts]
+   * probe 只复用门禁判断，不写元数据、不完成阶段、不推进。
    * @returns {{ ok: boolean, from?: string, to?: string, error?: string, missing?: string[] }}
    */
-  advance({ compressionConfirmed = false } = {}) {
+  advance({ compressionConfirmed = false, probe = false } = {}) {
     const state = this.store.read();
     if (!state) return { ok: false, error: 'Pipeline not initialized. Run: loom run --init', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
 
@@ -709,8 +711,11 @@ export class PipelineEngine {
             ...validatorCheck,
             compression_required: true,
             required_action: 'compress_closed_stage_context',
-            hint: `${validatorCheck.hint} 已写入阶段 handoff 后，先压缩已结束阶段上下文，再以 compression_confirmed=true 回流到 ${validatorCheck.retry_target}。`
+            hint: `${validatorCheck.hint} ${COMPRESSION_GATE_HINT} 压缩完成后回流到 ${validatorCheck.retry_target}。`
           };
+        }
+        if (probe) {
+          return { ...validatorCheck, probe: true, retry: true };
         }
         this.store.transition(validatorCheck.retry_target, {
           history: {
@@ -736,13 +741,14 @@ export class PipelineEngine {
       return validatorCheck;
     }
 
-    if (validatorCheck.clear_convergence_round) {
+    if (validatorCheck.clear_convergence_round && !probe) {
       this.store.updateMetadata({ convergence_round: undefined });
     }
 
     // 当前阶段产物完整后再判断是否有下一步，确保终止阶段也受 outputs/verdict 门禁约束。
     const next = this.nextStep(current);
     if (!next) {
+      if (probe) return { ok: true, probe: true, complete: true, stage: current };
       const completed = this.store.completeCurrentStage({ history: { terminal: true } });
       if (!completed?.alreadyCompleted && current === 'verification') this._recordCompliance(current);
       return { ok: true, complete: true, stage: current, alreadyComplete: completed?.alreadyCompleted === true };
@@ -752,11 +758,13 @@ export class PipelineEngine {
       return {
         ok: false,
         error: `Stage "${current}" requires context compression before advancing.`,
-        hint: '已写入阶段 handoff 后，先调用宿主环境的 compress 压缩已结束阶段原始上下文，再以 compression_confirmed=true 调用 loom_advance_pipeline，或用 CLI --compression-confirmed。',
+        hint: COMPRESSION_GATE_HINT,
         compression_required: true,
         required_action: 'compress_closed_stage_context'
       };
     }
+
+    if (probe) return { ok: true, probe: true, from: current, to: next.id };
 
     // 检查下一阶段的前置条件（requires 在 next step 声明）
     const preCheck = checkPreconditions(this.specDir, next.requires ?? []);

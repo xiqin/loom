@@ -184,14 +184,14 @@ brainstorming → planning → approved(gate) → git-worktree → executing
 3. outputs 完整性?          → 文件存在 + 无占位符
 4. gate_verdict 报告裁定?   → verdict === PASS
 5. 存在 next step?          → 否则流水线已结束
-6. handoff 阶段有真实压缩确认? → 不支持时报告阻断，不伪造 compress
+6. handoff 阶段有真实压缩确认? → OpenCode 由插件见证 compaction.ended 后推进，工具返回不算确认；不支持时报告阻断，不伪造 compress
 7. 下一阶段 requires 前置?  → 文件/目录存在
 8. 全部通过 → store.transition(next)
 ```
 
-**门禁类型**：human-approval（`--approve`）、gate_verdict（报告 verdict===PASS）、产物完整性（outputs + 占位符扫描）、上下文压缩确认（`compression_confirmed=true`）、前置条件（requires）。
+**门禁类型**：human-approval（`--approve`）、gate_verdict（报告 verdict===PASS）、产物完整性（outputs + 占位符扫描）、上下文压缩确认（OpenCode 由插件见证 `session.compaction.ended`；其他宿主为 `compression_confirmed=true`）、前置条件（requires）。
 
-确认 flag 是调用方声明，不是宿主执行证明。原生压缩不可用时保存 handoff，
+确认 flag 是调用方声明，不是宿主执行证明。`loom_compact_closed_stage` 的返回只表示请求已受理，不等于已压缩，也不能在同一回合声明 compression_confirmed。原生压缩不可用时保存 handoff，
 需要此门禁的当前流程保持阻断，按明确授权选择支持的宿主或显式迁移。
 当前质量/输入绑定、证据及工作流能力边界见 `docs/guidance-contracts.md`。
 
