@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -42,6 +51,14 @@ beforeAll(() => {
   expect(extracted.error ?? null, extracted.stderr).toBeNull();
   expect(extracted.status, extracted.stderr).toBe(0);
   renameSync(join(consumer, 'node_modules', 'package'), installed);
+
+  // npm pack omits dependencies. Supply the locked runtime tree without a registry lookup.
+  const lock = JSON.parse(readFileSync(join(repository, 'package-lock.json'), 'utf8'));
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (path.startsWith('node_modules/') && !entry.dev) {
+      cpSync(join(repository, path), join(consumer, path), { recursive: true });
+    }
+  }
 }, 45000);
 
 afterAll(() => {

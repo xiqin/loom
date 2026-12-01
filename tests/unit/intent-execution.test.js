@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, rmSync, symlinkSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import yaml from 'js-yaml';
@@ -143,7 +143,7 @@ describe('source version binding', () => {
       const store = new PipelineStateStore(data.specDir, { projectRoot: data.root });
       expect(() => store.writeHandoff('brainstorming', { status: 'done' })).toThrow(/invalid requirement intent/);
       expect(existsSync(join(data.specDir, 'handoffs/brainstorming.json'))).toBe(false);
-    } finally { rmSync(join(data.specDir, 'sources/linked')); }
+    } finally { unlinkSync(join(data.specDir, 'sources/linked')); }
   });
 });
 

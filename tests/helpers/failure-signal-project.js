@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureCodeSnapshot } from '../../src/core/code-snapshot.js';
 import { verificationProject } from './verification-project.js';
@@ -9,7 +10,6 @@ export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex'
 
 export function failureSignalProject({ bugfix = false } = {}) {
   const project = verificationProject();
-  const keyProject = verificationProject();
   const baseline = bugfix ? verificationProject() : null;
   const source = 'The public value must equal one.\n';
   put(project.specDir, 'sources/SRC-001/v1.txt', source);
@@ -123,8 +123,9 @@ export function failureSignalProject({ bugfix = false } = {}) {
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   });
-  const privateKeyFile = join(keyProject.root, 'private.pem');
-  put(keyProject.root, 'private.pem', pair.privateKey);
+  const keyDirectory = mkdtempSync(join(tmpdir(), 'loom-signing-key-'));
+  const privateKeyFile = join(keyDirectory, 'private.pem');
+  put(keyDirectory, 'private.pem', pair.privateKey);
   const context = { projectRoot: project.root, specDir: project.specDir };
   return {
     ...project,
@@ -137,7 +138,7 @@ export function failureSignalProject({ bugfix = false } = {}) {
     privateKeyFile,
     baseline,
     cleanup() {
-      for (const root of [project.root, keyProject.root, baseline?.root].filter(Boolean)) {
+      for (const root of [project.root, keyDirectory, baseline?.root].filter(Boolean)) {
         rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     },

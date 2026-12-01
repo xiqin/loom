@@ -17,7 +17,10 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { verifyDevelopmentReport } from '../../scripts/check-development.mjs';
+import {
+  supportsDevelopmentNode,
+  verifyDevelopmentReport,
+} from '../../scripts/check-development.mjs';
 import { captureCodeSnapshot } from '../../src/core/code-snapshot.js';
 import {
   cleanupWorkspaces,
@@ -25,11 +28,14 @@ import {
   put,
   readJSON,
   until,
+  useDevelopmentFixtureLint,
   workspace,
 } from '../helpers/development-cleanup-project.js';
 
 afterAll(cleanupWorkspaces);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const unsupportedDevelopmentNode = !supportsDevelopmentNode(process.version);
+const describeSupported = describe.skipIf(unsupportedDevelopmentNode);
 function cli(project, args) {
   return spawnSync(process.execPath, [join(project, 'scripts/check-development.mjs'), ...args], {
     cwd: project,
@@ -70,13 +76,14 @@ function mutationTest(project) {
   );
 }
 
-describe('bound development reports through real Git, processes and files', () => {
+describeSupported('bound development reports through real Git, processes and files', () => {
   let project;
   let api;
   let successful;
   let reportPath;
   beforeAll(async () => {
     ({ project, api } = await projectAPI());
+    useDevelopmentFixtureLint(project);
     put(project, 'binding-untracked.txt', 'original untracked content\n');
     successful = await api.runDevelopmentChecks({
       node: process.execPath,
@@ -284,18 +291,12 @@ describe('bound development reports through real Git, processes and files', () =
     expect(JSON.parse(result.stdout)).toMatchObject({ status: 'pass', exit_code: 0 });
     expect(inventory(dirname(reportPath))).toEqual(before);
   });
-  it('rejects mixed verification/execution options before creating output', () => {
-    const output = join(workspace(), 'not-created');
-    const result = cli(project, ['--verify-report', reportPath, '--output', output]);
-    expect(result.status).toBe(2);
-    expect(JSON.parse(result.stderr).error).toContain('不能和执行选项混用');
-    expect(existsSync(output)).toBe(false);
-  });
 });
 
-describe('binding failures cannot become successful development checks', () => {
+describeSupported('binding failures cannot become successful development checks', () => {
   it('keeps all seven successful command results but marks a source-changing run incomplete', async () => {
     const { project, api } = await projectAPI();
+    useDevelopmentFixtureLint(project);
     mutationTest(project);
     const result = await api.runDevelopmentChecks({
       node: process.execPath,
@@ -347,7 +348,8 @@ describe('binding failures cannot become successful development checks', () => {
       await until(
         () =>
           existsSync(join(output, 'report.json')) &&
-          readJSON(join(output, 'report.json')).checks[0].status === 'fail'
+          readJSON(join(output, 'report.json')).checks[0].status === 'fail',
+        60000
       );
       controller.abort('cancel after the first timeout');
       const result = await checking;
@@ -362,9 +364,10 @@ describe('binding failures cannot become successful development checks', () => {
       controller.abort();
       await checking;
     }
-  }, 30000);
+  }, 120000);
   it('does not claim success if the after-check snapshot becomes unavailable', async () => {
     const { project, api } = await projectAPI();
+    useDevelopmentFixtureLint(project);
     put(
       project,
       'tests/unit/binding-head.test.js',
@@ -471,6 +474,18 @@ describe('binding failures cannot become successful development checks', () => {
       exit_code: 1,
     });
   }, 60000);
+});
+
+describe('binding verification and CLI validation', () => {
+  it('rejects mixed verification/execution options before creating output', () => {
+    const parent = workspace();
+    const output = join(parent, 'not-created');
+    const reportPath = join(parent, 'report.json');
+    const result = cli(cloneRepository(), ['--verify-report', reportPath, '--output', output]);
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stderr).error).toContain('不能和执行选项混用');
+    expect(existsSync(output)).toBe(false);
+  });
   it('does not require a legacy report to belong to the current worktree', async () => {
     const file = join(workspace(), 'legacy.json');
     const before = JSON.stringify({

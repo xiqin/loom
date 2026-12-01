@@ -1,10 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,10 +19,15 @@ import {
   resolveDevelopmentTests,
   supportsDevelopmentNode,
 } from '../../scripts/check-development.mjs';
+import {
+  cloneRepository,
+  useDevelopmentFixtureLint,
+} from '../helpers/development-cleanup-project.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const temporaryRoot = realpathSync(tmpdir());
 const workspaces = [];
+const supportedRuntime = supportsDevelopmentNode(process.version);
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 function workspace() {
@@ -124,7 +128,7 @@ describe('development entry public boundaries', () => {
     expect(JSON.parse(result.stderr).verdict).toBe('setup_error');
   });
 
-  it('fails before loading development code when dependencies are absent', () => {
+  it('fails preflight when the runtime is unsupported or dependencies are absent', () => {
     const project = workspace();
     put(project, 'package.json', '{"type":"module"}\n');
     mkdirSync(join(project, 'scripts'));
@@ -134,7 +138,9 @@ describe('development entry public boundaries', () => {
     );
     const { report } = reportOf(cli(['--output', join(project, 'result')], project));
     expect(report.verdict).toBe('environment_error');
-    expect(report.preflight.errors.join('\n')).toContain('eslint');
+    expect(report.preflight.errors.join('\n')).toContain(
+      supportedRuntime ? 'eslint' : `开发 Node 不受支持：${process.version}`
+    );
     expect(report.summary.failed).toBe(0);
     expect(existsSync(join(project, '.loom'))).toBe(false);
   });
@@ -185,154 +191,126 @@ describe('development entry public boundaries', () => {
 
 describe('real cloned repository checks', () => {
   function clone() {
-    const project = join(workspace(), 'clone with spaces');
-    mkdirSync(project);
-    const files = execFileSync(
-      'git',
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      {
-        cwd: root,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-      }
-    )
-      .split('\0')
-      .filter(Boolean);
-    for (const file of new Set(files)) {
-      const source = join(root, file);
-      if (!existsSync(source) || !lstatSync(source).isFile()) continue;
-      mkdirSync(dirname(join(project, file)), { recursive: true });
-      copyFileSync(source, join(project, file));
-    }
-    symlinkSync(
-      realpathSync(join(root, 'node_modules')),
-      join(project, 'node_modules'),
-      process.platform === 'win32' ? 'junction' : 'dir'
-    );
-    mkdirSync(join(project, 'outputs'));
-    execFileSync('git', ['init', '--quiet'], { cwd: project, windowsHide: true });
-    execFileSync('git', ['add', '.gitignore', 'README.md'], { cwd: project, windowsHide: true });
-    execFileSync(
-      'git',
-      [
-        '-c',
-        'user.name=Development fixture',
-        '-c',
-        'user.email=fixture@example.invalid',
-        'commit',
-        '--quiet',
-        '-m',
-        'Initial development fixture',
-      ],
-      { cwd: project, windowsHide: true }
-    );
+    const project = cloneRepository(join(workspace(), 'clone with spaces'));
+    useDevelopmentFixtureLint(project);
     return project;
   }
 
-  it('runs six real checks without implicitly running any tests or changing source inputs', () => {
-    const project = clone();
-    const inputs = ['package.json', 'config/lint-baseline.json', '.generate-cache.json'];
-    const before = inputs.map((file) =>
-      existsSync(join(project, file)) ? hash(join(project, file)) : null
-    );
-    const { report, report_path } = reportOf(
-      cli(['--node', process.execPath, '--output', join(project, 'outputs/default')], project)
-    );
-    const failures = report.checks
-      .filter((row) => row.status === 'fail')
-      .map((row) => ({
-        id: row.id,
-        stdout: readFileSync(join(dirname(report_path), row.process.stdout_file), 'utf8'),
-        stderr: readFileSync(join(dirname(report_path), row.process.stderr_file), 'utf8'),
-      }));
-    expect(report.verdict, JSON.stringify(failures)).toBe('pass');
-    expect(report.summary).toEqual({ passed: 6, failed: 0, not_run: 4 });
-    expect(report.checks.find((row) => row.id === 'tests')).toMatchObject({
-      status: 'not_run',
-      reason: 'not_requested',
-      process: null,
-    });
-    expect(
-      inputs.map((file) => (existsSync(join(project, file)) ? hash(join(project, file)) : null))
-    ).toEqual(before);
-    expect(existsSync(join(project, '.loom'))).toBe(false);
-  }, 180000);
+  it.skipIf(!supportedRuntime)(
+    'runs six real checks without implicitly running any tests or changing source inputs',
+    () => {
+      const project = clone();
+      const inputs = ['package.json', 'config/lint-baseline.json', '.generate-cache.json'];
+      const before = inputs.map((file) =>
+        existsSync(join(project, file)) ? hash(join(project, file)) : null
+      );
+      const { report, report_path } = reportOf(
+        cli(['--node', process.execPath, '--output', join(project, 'outputs/default')], project)
+      );
+      const failures = report.checks
+        .filter((row) => row.status === 'fail')
+        .map((row) => ({
+          id: row.id,
+          stdout: readFileSync(join(dirname(report_path), row.process.stdout_file), 'utf8'),
+          stderr: readFileSync(join(dirname(report_path), row.process.stderr_file), 'utf8'),
+        }));
+      expect(report.verdict, JSON.stringify(failures)).toBe('pass');
+      expect(report.summary).toEqual({ passed: 6, failed: 0, not_run: 4 });
+      expect(report.checks.find((row) => row.id === 'tests')).toMatchObject({
+        status: 'not_run',
+        reason: 'not_requested',
+        process: null,
+      });
+      expect(
+        inputs.map((file) => (existsSync(join(project, file)) ? hash(join(project, file)) : null))
+      ).toEqual(before);
+      expect(existsSync(join(project, '.loom'))).toBe(false);
+    },
+    180000
+  );
 
-  it('continues after lint failure, records test failure, and runs nested node using the selected runtime', () => {
-    const project = clone();
-    put(project, 'scripts/dev-negative.mjs', 'missingDevelopmentValue();\n');
-    put(
-      project,
-      'tests/unit/dev-selected.test.js',
-      [
-        "import { it, expect } from 'vitest';",
-        "import { execFileSync } from 'node:child_process';",
-        "import { writeFileSync } from 'node:fs';",
-        "it('records the actual child runtime', () => {",
-        "  const nested = JSON.parse(execFileSync('node', ['-p', 'JSON.stringify({version:process.version,executable:process.execPath})'], { encoding: 'utf8' }));",
-        "  writeFileSync('outputs/observed-runtime.json', JSON.stringify({ version: process.version, executable: process.execPath, nested }));",
-        '  expect(nested.version).toBe(process.version);',
-        '});',
-        '',
-      ].join('\n')
-    );
-    put(
-      project,
-      'tests/unit/dev-selected.test.jsx',
-      "throw new Error('substring filters must not run this');\n"
-    );
-    put(
-      project,
-      'tests/unit/dev-failed.test.js',
-      "import { it, expect } from 'vitest';\nit('fails visibly', () => { expect(1).toBe(2); });\n"
-    );
-    const { report, report_path } = reportOf(
-      cli(
+  it.skipIf(!supportedRuntime)(
+    'continues after lint failure, records test failure, and runs nested node using the selected runtime',
+    () => {
+      const project = clone();
+      put(project, 'scripts/dev-negative.mjs', 'debugger;\n');
+      put(
+        project,
+        'tests/unit/dev-selected.test.js',
         [
-          '--node',
-          process.execPath,
-          '--test',
-          'tests/unit/dev-selected.test.js',
-          '--test',
-          'tests/unit/dev-selected.test.js',
-          '--test',
-          'tests/unit/dev-failed.test.js',
-          '--output',
-          join(project, 'outputs/failure'),
-        ],
-        project
-      )
-    );
-    expect(report.verdict).toBe('fail');
-    expect(report.summary).toEqual({ passed: 5, failed: 2, not_run: 3 });
-    expect(report.selected_tests).toHaveLength(2);
-    expect(report.checks.find((row) => row.id === 'lint')).toMatchObject({
-      status: 'fail',
-      reason: 'check_failed',
-    });
-    expect(report.checks.find((row) => row.id === 'generated').status).toBe('pass');
-    expect(report.checks.find((row) => row.id === 'tests')).toMatchObject({
-      status: 'fail',
-      reason: 'check_failed',
-    });
-    const observed = read(join(project, 'outputs/observed-runtime.json'));
-    expect(observed.version).toBe(process.version);
-    expect(realpathSync(observed.executable)).toBe(realpathSync(process.execPath));
-    expect(observed.nested).toEqual({ version: observed.version, executable: observed.executable });
-    const testProcess = report.checks.find((row) => row.id === 'tests').process;
-    const stdout = readFileSync(join(dirname(report_path), testProcess.stdout_file), 'utf8');
-    expect(stdout).not.toContain('substring filters must not run this');
-    expect(readFileSync(join(dirname(report_path), testProcess.stderr_file), 'utf8')).not.toContain(
-      'substring filters must not run this'
-    );
-    for (const row of report.checks.filter((row) => row.process)) {
-      expect(row.process.command).toBe(resolve(process.execPath));
-      for (const stream of ['stdout', 'stderr'])
-        expect(hash(join(dirname(report_path), row.process[`${stream}_file`]))).toBe(
-          row.process[`${stream}_sha256`]
-        );
-    }
-  }, 180000);
+          "import { it, expect } from 'vitest';",
+          "import { execFileSync } from 'node:child_process';",
+          "import { writeFileSync } from 'node:fs';",
+          "it('records the actual child runtime', () => {",
+          "  const nested = JSON.parse(execFileSync('node', ['-p', 'JSON.stringify({version:process.version,executable:process.execPath})'], { encoding: 'utf8' }));",
+          "  writeFileSync('outputs/observed-runtime.json', JSON.stringify({ version: process.version, executable: process.execPath, nested }));",
+          '  expect(nested.version).toBe(process.version);',
+          '});',
+          '',
+        ].join('\n')
+      );
+      put(
+        project,
+        'tests/unit/dev-selected.test.jsx',
+        "throw new Error('substring filters must not run this');\n"
+      );
+      put(
+        project,
+        'tests/unit/dev-failed.test.js',
+        "import { it, expect } from 'vitest';\nit('fails visibly', () => { expect(1).toBe(2); });\n"
+      );
+      const { report, report_path } = reportOf(
+        cli(
+          [
+            '--node',
+            process.execPath,
+            '--test',
+            'tests/unit/dev-selected.test.js',
+            '--test',
+            'tests/unit/dev-selected.test.js',
+            '--test',
+            'tests/unit/dev-failed.test.js',
+            '--output',
+            join(project, 'outputs/failure'),
+          ],
+          project
+        )
+      );
+      expect(report.verdict).toBe('fail');
+      expect(report.summary).toEqual({ passed: 5, failed: 2, not_run: 3 });
+      expect(report.selected_tests).toHaveLength(2);
+      expect(report.checks.find((row) => row.id === 'lint')).toMatchObject({
+        status: 'fail',
+        reason: 'check_failed',
+      });
+      expect(report.checks.find((row) => row.id === 'generated').status).toBe('pass');
+      expect(report.checks.find((row) => row.id === 'tests')).toMatchObject({
+        status: 'fail',
+        reason: 'check_failed',
+      });
+      const observed = read(join(project, 'outputs/observed-runtime.json'));
+      expect(observed.version).toBe(process.version);
+      expect(realpathSync(observed.executable)).toBe(realpathSync(process.execPath));
+      expect(observed.nested).toEqual({
+        version: observed.version,
+        executable: observed.executable,
+      });
+      const testProcess = report.checks.find((row) => row.id === 'tests').process;
+      const stdout = readFileSync(join(dirname(report_path), testProcess.stdout_file), 'utf8');
+      expect(stdout).not.toContain('substring filters must not run this');
+      expect(
+        readFileSync(join(dirname(report_path), testProcess.stderr_file), 'utf8')
+      ).not.toContain('substring filters must not run this');
+      for (const row of report.checks.filter((row) => row.process)) {
+        expect(row.process.command).toBe(resolve(process.execPath));
+        for (const stream of ['stdout', 'stderr'])
+          expect(hash(join(dirname(report_path), row.process[`${stream}_file`]))).toBe(
+            row.process[`${stream}_sha256`]
+          );
+      }
+    },
+    180000
+  );
 
   it('runs only the exact selected file, not a substring-matching JSX sibling', () => {
     const project = clone();

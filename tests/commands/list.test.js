@@ -559,10 +559,13 @@ describe('JSON list public contract', () => {
         entry,
         'import list from "./src/commands/list.js";await list({json:true,type:"skills"});\n'
       );
-      const powershell = join(
-        process.env.SystemRoot,
-        'System32/WindowsPowerShell/v1.0/powershell.exe'
-      );
+      // Windows worker threads preserve the spelling of environment variable names.
+      const systemRoot = Object.entries(process.env).find(
+        ([name]) => name.toLowerCase() === 'systemroot'
+      )?.[1];
+      const powershell = systemRoot
+        ? join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+        : 'powershell.exe';
       const script = [
         '$ErrorActionPreference = "Stop"',
         '$stream = [System.IO.File]::Open($env:LOOM_LOCKED_SKILL, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',

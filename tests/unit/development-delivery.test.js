@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { supportsDevelopmentNode } from '../../scripts/check-development.mjs';
 import { prepareDevelopmentDelivery } from '../../scripts/deliver-development.mjs';
 import { captureCodeSnapshot } from '../../src/core/code-snapshot.js';
 import {
@@ -23,10 +24,13 @@ import {
   cloneRepository,
   put,
   readJSON,
+  useDevelopmentFixtureLint,
   workspace,
 } from '../helpers/development-cleanup-project.js';
 
 afterAll(cleanupWorkspaces);
+const hasDevelopmentNode = supportsDevelopmentNode(process.version);
+const itWithDevelopmentNode = it.skipIf(!hasDevelopmentNode);
 const selectedTest = 'tests/unit/delivery-selected.test.js';
 const otherTest = 'tests/unit/delivery-not-selected.test.js';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -74,7 +78,6 @@ describe('development delivery through real public API and CLI', () => {
   let marker;
   beforeAll(async () => {
     project = cloneRepository();
-    checks = await import(pathToFileURL(join(project, 'scripts/check-development.mjs')).href);
     deliveryAPI = await import(
       pathToFileURL(join(project, 'scripts/deliver-development.mjs')).href
     );
@@ -96,6 +99,13 @@ describe('development delivery through real public API and CLI', () => {
       otherTest,
       "import { it, expect } from 'vitest';\nit('exists but was not selected', () => { expect(1).toBe(1); });\n"
     );
+    put(project, 'outputs/ignored-change.js', '// Existing ignored fixture file.\n');
+    manifest = writeManifest();
+    marker = join(project, 'outputs/delivery-executions.log');
+    if (!hasDevelopmentNode) return;
+
+    useDevelopmentFixtureLint(project);
+    checks = await import(pathToFileURL(join(project, 'scripts/check-development.mjs')).href);
     const result = await checks.runDevelopmentChecks({
       node: process.execPath,
       tests: [selectedTest],
@@ -103,8 +113,6 @@ describe('development delivery through real public API and CLI', () => {
     });
     expect(result.report.verdict, JSON.stringify(result.report)).toBe('pass');
     report = result.report_path;
-    manifest = writeManifest();
-    marker = join(project, 'outputs/delivery-executions.log');
     expect(readFileSync(marker, 'utf8')).toBe('executed\n');
   }, 180000);
   function cli(args) {
@@ -128,46 +136,55 @@ describe('development delivery through real public API and CLI', () => {
     writeFileSync(join(directory, 'report.json'), JSON.stringify(value));
     return join(directory, 'report.json');
   }
-  it('automatically verifies current evidence and returns a structured scoped delivery', async () => {
-    const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest, report });
-    expect(result).toMatchObject({
-      status: 'verified',
-      exit_code: 0,
-      errors: [],
-      scope: 'repository-development-delivery-not-complete-acceptance',
-      summary: '交付前重新核对开发检查证据',
-      manifest: { path: manifest, sha256: sha256(readFileSync(manifest)) },
-      requirements_coverage: { unaddressed: [], items: manifestValue().requirements },
-      changes: manifestValue().changes,
-      evidence: {
-        required_tests: [selectedTest],
-        missing_tests: [],
-        report_verification: {
-          status: 'pass',
-          report_sha256: sha256(readFileSync(report)),
-          selected_tests: [selectedTest],
+  function recordedExecutions() {
+    return existsSync(marker) ? readFileSync(marker, 'utf8') : null;
+  }
+  itWithDevelopmentNode(
+    'automatically verifies current evidence and returns a structured scoped delivery',
+    async () => {
+      const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest, report });
+      expect(result).toMatchObject({
+        status: 'verified',
+        exit_code: 0,
+        errors: [],
+        scope: 'repository-development-delivery-not-complete-acceptance',
+        summary: '交付前重新核对开发检查证据',
+        manifest: { path: manifest, sha256: sha256(readFileSync(manifest)) },
+        requirements_coverage: { unaddressed: [], items: manifestValue().requirements },
+        changes: manifestValue().changes,
+        evidence: {
+          required_tests: [selectedTest],
+          missing_tests: [],
+          report_verification: {
+            status: 'pass',
+            report_sha256: sha256(readFileSync(report)),
+            selected_tests: [selectedTest],
+          },
         },
-      },
-      human_review: 'not_assessed',
-    });
-    expect(result.unverified).toContain('未做外部服务集成验收');
-    expect(result.unverified).toContain('人工审查未完成');
-    expect(result.requirements_coverage.authority).toContain('not-semantic-acceptance');
-  });
-  it('does not rerun selected tests, write state or change evidence across repeated deliveries', async () => {
-    const before = fingerprint(dirname(report));
-    const manifestBefore = readFileSync(manifest);
-    const sourceBefore = captureCodeSnapshot(project);
-    for (let attempt = 0; attempt < 2; attempt++)
-      expect((await deliveryAPI.prepareDevelopmentDelivery({ manifest, report })).status).toBe(
-        'verified'
-      );
-    expect(fingerprint(dirname(report))).toEqual(before);
-    expect(readFileSync(manifest)).toEqual(manifestBefore);
-    expect(captureCodeSnapshot(project)).toEqual(sourceBefore);
-    expect(readFileSync(marker, 'utf8')).toBe('executed\n');
-    expect(existsSync(join(project, '.loom'))).toBe(false);
-  });
+        human_review: 'not_assessed',
+      });
+      expect(result.unverified).toContain('未做外部服务集成验收');
+      expect(result.unverified).toContain('人工审查未完成');
+      expect(result.requirements_coverage.authority).toContain('not-semantic-acceptance');
+    }
+  );
+  itWithDevelopmentNode(
+    'does not rerun selected tests, write state or change evidence across repeated deliveries',
+    async () => {
+      const before = fingerprint(dirname(report));
+      const manifestBefore = readFileSync(manifest);
+      const sourceBefore = captureCodeSnapshot(project);
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect((await deliveryAPI.prepareDevelopmentDelivery({ manifest, report })).status).toBe(
+          'verified'
+        );
+      expect(fingerprint(dirname(report))).toEqual(before);
+      expect(readFileSync(manifest)).toEqual(manifestBefore);
+      expect(captureCodeSnapshot(project)).toEqual(sourceBefore);
+      expect(readFileSync(marker, 'utf8')).toBe('executed\n');
+      expect(existsSync(join(project, '.loom'))).toBe(false);
+    }
+  );
   it('blocks delivery when no development report is supplied', async () => {
     const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest });
     expect(result).toMatchObject({ status: 'blocked', exit_code: 2 });
@@ -184,42 +201,48 @@ describe('development delivery through real public API and CLI', () => {
       evidence: { report_verification: { status: 'invalid', selected_tests: [] } },
     });
   });
-  it('blocks a stale report after tracked source changes without rewriting it', async () => {
-    const source = join(project, 'README.md');
-    const before = readFileSync(source);
-    const reportBefore = readFileSync(report);
-    try {
-      appendFileSync(source, '\nChanged after validation.\n');
-      const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest, report });
-      expect(result).toMatchObject({
-        status: 'blocked',
-        exit_code: 2,
-        evidence: { report_verification: { status: 'stale', selected_tests: [] } },
-      });
-      expect(readFileSync(report)).toEqual(reportBefore);
-    } finally {
-      writeFileSync(source, before);
+  itWithDevelopmentNode(
+    'blocks a stale report after tracked source changes without rewriting it',
+    async () => {
+      const source = join(project, 'README.md');
+      const before = readFileSync(source);
+      const reportBefore = readFileSync(report);
+      try {
+        appendFileSync(source, '\nChanged after validation.\n');
+        const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest, report });
+        expect(result).toMatchObject({
+          status: 'blocked',
+          exit_code: 2,
+          evidence: { report_verification: { status: 'stale', selected_tests: [] } },
+        });
+        expect(readFileSync(report)).toEqual(reportBefore);
+      } finally {
+        writeFileSync(source, before);
+      }
     }
-  });
-  it('keeps deleted tracked paths in declared scope but blocks their now-stale evidence', async () => {
-    const source = join(project, 'README.md');
-    const before = readFileSync(source);
-    const request = writeManifest((value) => {
-      value.changes[0].path = 'README.md';
-    });
-    try {
-      unlinkSync(source);
-      const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
-      expect(result).toMatchObject({
-        status: 'blocked',
-        exit_code: 2,
-        evidence: { report_verification: { status: 'stale' } },
+  );
+  itWithDevelopmentNode(
+    'keeps deleted tracked paths in declared scope but blocks their now-stale evidence',
+    async () => {
+      const source = join(project, 'README.md');
+      const before = readFileSync(source);
+      const request = writeManifest((value) => {
+        value.changes[0].path = 'README.md';
       });
-    } finally {
-      writeFileSync(source, before);
+      try {
+        unlinkSync(source);
+        const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
+        expect(result).toMatchObject({
+          status: 'blocked',
+          exit_code: 2,
+          evidence: { report_verification: { status: 'stale' } },
+        });
+      } finally {
+        writeFileSync(source, before);
+      }
     }
-  });
-  it.each(['legacy', 'incomplete', 'invalid-log', 'invalid-summary'])(
+  );
+  itWithDevelopmentNode.each(['legacy', 'incomplete', 'invalid-log', 'invalid-summary'])(
     'blocks %s evidence without changing historical inputs',
     async (kind) => {
       const copied = copyReport((value, directory) => {
@@ -246,102 +269,123 @@ describe('development delivery through real public API and CLI', () => {
       expect(fingerprint(dirname(copied))).toEqual(before);
     }
   );
-  it('blocks an unmet requirement even when all recorded checks pass', async () => {
-    const request = writeManifest((value) => {
-      value.requirements[0].status = 'not_addressed';
-    });
-    const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
-    expect(result).toMatchObject({
-      status: 'blocked',
-      exit_code: 1,
-      requirements_coverage: { unaddressed: ['REQ-001'] },
-      evidence: { report_verification: { status: 'pass' } },
-    });
-  });
-  it('blocks a required test that exists but was not actually selected', async () => {
-    const request = writeManifest((value) => {
-      value.required_tests.push(otherTest);
-      value.requirements[0].tests.push(otherTest);
-    });
-    const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
-    expect(result).toMatchObject({
-      status: 'blocked',
-      exit_code: 1,
-      evidence: { missing_tests: [otherTest], report_verification: { status: 'pass' } },
-    });
-  });
-  it('keeps quality-only scope visible and does not claim behavior tests ran', async () => {
-    const result = await checks.runDevelopmentChecks({
-      node: process.execPath,
-      output: join(project, 'outputs/quality-only'),
-    });
-    expect(result.report.verdict).toBe('pass');
-    const blocked = await deliveryAPI.prepareDevelopmentDelivery({
-      manifest,
-      report: result.report_path,
-    });
-    expect(blocked).toMatchObject({
-      status: 'blocked',
-      exit_code: 1,
-      evidence: { missing_tests: [selectedTest] },
-    });
-    const request = writeManifest((value) => {
-      value.required_tests = [];
-      value.requirements[0].tests = [];
-    });
-    const delivery = await deliveryAPI.prepareDevelopmentDelivery({
-      manifest: request,
-      report: result.report_path,
-    });
-    expect(delivery).toMatchObject({
-      status: 'verified',
-      exit_code: 0,
-      human_review: 'not_assessed',
-    });
-    expect(delivery.unverified).toContain('此检查报告未执行明确选择的行为测试');
-  }, 180000);
-  it('returns a blocked failure for genuinely timed-out checks', async () => {
-    const result = await checks.runDevelopmentChecks({
-      node: process.execPath,
-      timeoutMs: 1,
-      output: join(project, 'outputs/timed-out'),
-    });
-    expect(result.report.verdict).toBe('fail');
-    const delivery = await deliveryAPI.prepareDevelopmentDelivery({
-      manifest,
-      report: result.report_path,
-    });
-    expect(delivery).toMatchObject({
-      status: 'blocked',
-      exit_code: 1,
-      evidence: { report_verification: { status: 'fail' } },
-    });
-  }, 60000);
-  it('uses the real CLI to generate delivery without re-executing selected commands', () => {
-    const result = cli(['--manifest', manifest, '--report', report]);
-    expect(result.error, result.stderr).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'verified', exit_code: 0 });
-    expect(readFileSync(marker, 'utf8')).toBe('executed\n');
-  });
+  itWithDevelopmentNode(
+    'blocks an unmet requirement even when all recorded checks pass',
+    async () => {
+      const request = writeManifest((value) => {
+        value.requirements[0].status = 'not_addressed';
+      });
+      const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
+      expect(result).toMatchObject({
+        status: 'blocked',
+        exit_code: 1,
+        requirements_coverage: { unaddressed: ['REQ-001'] },
+        evidence: { report_verification: { status: 'pass' } },
+      });
+    }
+  );
+  itWithDevelopmentNode(
+    'blocks a required test that exists but was not actually selected',
+    async () => {
+      const request = writeManifest((value) => {
+        value.required_tests.push(otherTest);
+        value.requirements[0].tests.push(otherTest);
+      });
+      const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
+      expect(result).toMatchObject({
+        status: 'blocked',
+        exit_code: 1,
+        evidence: { missing_tests: [otherTest], report_verification: { status: 'pass' } },
+      });
+    }
+  );
+  itWithDevelopmentNode(
+    'keeps quality-only scope visible and does not claim behavior tests ran',
+    async () => {
+      const result = await checks.runDevelopmentChecks({
+        node: process.execPath,
+        output: join(project, 'outputs/quality-only'),
+      });
+      expect(result.report.verdict).toBe('pass');
+      const blocked = await deliveryAPI.prepareDevelopmentDelivery({
+        manifest,
+        report: result.report_path,
+      });
+      expect(blocked).toMatchObject({
+        status: 'blocked',
+        exit_code: 1,
+        evidence: { missing_tests: [selectedTest] },
+      });
+      const request = writeManifest((value) => {
+        value.required_tests = [];
+        value.requirements[0].tests = [];
+      });
+      const delivery = await deliveryAPI.prepareDevelopmentDelivery({
+        manifest: request,
+        report: result.report_path,
+      });
+      expect(delivery).toMatchObject({
+        status: 'verified',
+        exit_code: 0,
+        human_review: 'not_assessed',
+      });
+      expect(delivery.unverified).toContain('此检查报告未执行明确选择的行为测试');
+    },
+    180000
+  );
+  itWithDevelopmentNode(
+    'returns a blocked failure for genuinely timed-out checks',
+    async () => {
+      const result = await checks.runDevelopmentChecks({
+        node: process.execPath,
+        timeoutMs: 1,
+        output: join(project, 'outputs/timed-out'),
+      });
+      expect(result.report.verdict).toBe('fail');
+      const delivery = await deliveryAPI.prepareDevelopmentDelivery({
+        manifest,
+        report: result.report_path,
+      });
+      expect(delivery).toMatchObject({
+        status: 'blocked',
+        exit_code: 1,
+        evidence: { report_verification: { status: 'fail' } },
+      });
+    },
+    60000
+  );
+  itWithDevelopmentNode(
+    'uses the real CLI to generate delivery without re-executing selected commands',
+    () => {
+      const result = cli(['--manifest', manifest, '--report', report]);
+      expect(result.error, result.stderr).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: 'verified', exit_code: 0 });
+      expect(readFileSync(marker, 'utf8')).toBe('executed\n');
+    }
+  );
   it('returns a nonzero structured CLI result when the report is missing', () => {
     const result = cli(['--manifest', manifest]);
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({ status: 'blocked', exit_code: 2 });
   });
   it('offers help without running tests or changing evidence', () => {
-    const before = fingerprint(dirname(report));
+    const before = report ? fingerprint(dirname(report)) : null;
+    const executions = recordedExecutions();
     const result = cli(['--help']);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('用法');
-    expect(fingerprint(dirname(report))).toEqual(before);
-    expect(readFileSync(marker, 'utf8')).toBe('executed\n');
+    if (report) expect(fingerprint(dirname(report))).toEqual(before);
+    expect(recordedExecutions()).toBe(executions);
   });
   it('rejects execution flags instead of forwarding them to a command', () => {
-    const result = cli(['--manifest', manifest, '--report', report, '--execute']);
+    const executions = recordedExecutions();
+    const args = ['--manifest', manifest, '--execute'];
+    if (report) args.push('--report', report);
+    const result = cli(args);
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stderr)).toMatchObject({ status: 'blocked', exit_code: 2 });
-    expect(readFileSync(marker, 'utf8')).toBe('executed\n');
+    expect(recordedExecutions()).toBe(executions);
   });
   const invalid = {
     'caller supplied verified status': (v) => {
@@ -384,7 +428,7 @@ describe('development delivery through real public API and CLI', () => {
       v.changes[0].path = 'scripts\\deliver-development.mjs';
     },
     'ignored change': (v) => {
-      v.changes[0].path = 'outputs/delivery-executions.log';
+      v.changes[0].path = 'outputs/ignored-change.js';
     },
     'missing change': (v) => {
       v.changes[0].path = 'scripts/not-present.js';
@@ -405,11 +449,13 @@ describe('development delivery through real public API and CLI', () => {
   it.each(Object.keys(invalid))('blocks invalid declaration: %s', async (name) => {
     const request = writeManifest(invalid[name]);
     const before = readFileSync(request);
+    const executions = recordedExecutions();
     const result = await deliveryAPI.prepareDevelopmentDelivery({ manifest: request, report });
     expect(result).toMatchObject({ status: 'blocked', exit_code: 2 });
     expect(result.errors.length).toBeGreaterThan(0);
+    expect(result.errors.join('\n')).not.toContain('缺少开发检查报告');
     expect(readFileSync(request)).toEqual(before);
-    expect(readFileSync(marker, 'utf8')).toBe('executed\n');
+    expect(recordedExecutions()).toBe(executions);
   });
 });
 

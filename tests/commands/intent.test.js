@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { intentFixture, put } from '../helpers/intent-fixture.js';
@@ -152,6 +152,6 @@ describe('real intent CLI', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('symlink');
       expect(existsSync(join(outside, 'requirements.json'))).toBe(false);
-    } finally { rmSync(join(data.root, 'qa/linked')); }
+    } finally { unlinkSync(join(data.root, 'qa/linked')); }
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   captureRequirementSource, compareRequirementIntents, listRequirementSourceFiles,
@@ -73,7 +73,7 @@ describe('immutable original source capture', () => {
     try {
       expect(() => captureRequirementSource({ projectRoot: root, specDir, sourceFile: 'request.txt', id: 'SRC-002', version: 1 })).toThrow(/symlink/);
       expect(existsSync(join(root, 'outside/v1.txt'))).toBe(false);
-    } finally { rmSync(join(specDir, 'sources/SRC-002')); }
+    } finally { unlinkSync(join(specDir, 'sources/SRC-002')); }
   });
 });
 

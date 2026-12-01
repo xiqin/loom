@@ -13,6 +13,8 @@ import { failureSignalProject, digest } from '../helpers/failure-signal-project.
 import { put } from '../helpers/quality-project.js';
 
 const projects = [];
+// These suites launch real commands and repeatedly snapshot their Git worktrees.
+const executionOptions = process.platform === 'win32' ? { timeout: 120000 } : {};
 function fixture(options) {
   const p = failureSignalProject(options);
   projects.push(p);
@@ -183,7 +185,7 @@ describe('source-bound failure signal inspection', () => {
   });
 });
 
-describe('actual baseline/current observation and persistent regression', () => {
+describe('actual baseline/current observation and persistent regression', executionOptions, () => {
   it('records a real historical mismatch and unchanged current expectation', async () => {
     const p = fixture({ bugfix: true });
     expect(await runFailureSignals(p)).toMatchObject({
@@ -372,7 +374,7 @@ describe('actual baseline/current observation and persistent regression', () => 
   });
 });
 
-describe('actual evidence freshness, history and trust', () => {
+describe('actual evidence freshness, history and trust', executionOptions, () => {
   it('checks real signed receipts against an externally supplied public key', async () => {
     const p = fixture({ bugfix: true });
     expect((await runFailureSignals(p)).authenticated).toBe(false);

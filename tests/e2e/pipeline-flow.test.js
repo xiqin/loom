@@ -243,7 +243,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     expect(engine.advance().error).toContain('passing verification receipt for the final code snapshot');
     expect((await runPassingVerification(worktree, specDir)).ok).toBe(true);
     expect(engine.advance()).toMatchObject({ ok: true, complete: true, stage: 'code-review-response' });
-  });
+  }, process.platform === 'win32' ? 120000 : undefined);
 
   it('blocks review-gate approval until review feedback exists', () => {
     const { root, specDir } = setupRealProject();

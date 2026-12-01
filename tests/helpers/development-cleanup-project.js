@@ -47,9 +47,10 @@ export function alive(pid) {
     return false;
   }
 }
-export async function treeReady(directory) {
+export async function treeReady(directory, timeoutMs) {
   await until(
-    () => existsSync(join(directory, 'tree.json')) && existsSync(join(directory, 'leaf.json'))
+    () => existsSync(join(directory, 'tree.json')) && existsSync(join(directory, 'leaf.json')),
+    timeoutMs
   );
   return readJSON(join(directory, 'tree.json'));
 }
@@ -107,6 +108,15 @@ export function cloneRepository(project = join(workspace(), 'clone with spaces')
   );
   mkdirSync(join(project, 'outputs'));
   return project;
+}
+
+export function useDevelopmentFixtureLint(project) {
+  // The isolated report fixtures run real ESLint with their own policy.
+  put(
+    project,
+    'eslint.config.js',
+    "export default [{ files: ['**/*.{js,mjs,cjs}'], rules: { 'no-debugger': 'error' } }];\n"
+  );
 }
 
 export function waitingLintConfiguration(project, lifetimeMs = 30000) {
