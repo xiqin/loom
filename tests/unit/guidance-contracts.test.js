@@ -405,7 +405,7 @@ describe('actual compact entry and reference distribution', () => {
       '.loom/contexts/agent-workflow.md'
     );
     expect(readFileSync(join(dir, '.loom/contexts/agent-workflow.md'), 'utf8')).toContain(
-      'compression-confirmed'
+      '阶段压缩可选'
     );
   });
 

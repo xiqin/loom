@@ -326,13 +326,13 @@ specs/<date+feature>/
 | loom_get_skill_context | context | skill?, section? | L0 摘要或 L1 全文 | 渐进式披露技能文件 |
 | loom_get_project_status | pipeline | spec_dir | 流水线状态 | 获取项目 loom 状态 |
 | loom_get_pipeline_context | pipeline | spec_dir | StageContext 对象 | 获取当前阶段上下文 |
-| loom_advance_pipeline | pipeline | spec_dir, project_root?, compression_confirmed? | AdvanceResult | 其他宿主压缩确认后推进（加锁）。OpenCode 不在工具返回当回合设置 compression_confirmed |
+| loom_advance_pipeline | pipeline | spec_dir, project_root?, compression_confirmed? | AdvanceResult | 按阶段门禁推进（加锁）。旧的 compression_confirmed 参数仅为调用兼容保留 |
 | loom_approve_gate | pipeline | spec_dir | transition 结果 | 通过人工审批门禁（加锁） |
 | loom_update_task_state | pipeline | spec_dir, task_id, status | 更新结果 | 更新任务状态 |
 | loom_select_pipeline | pipeline | request, spec_dir?, initialize? | 选择结果；initialize=true 时写入 dynamic_steps | AI 自主流程选择（规则短路 / AI / 兜底） |
 | loom_adjust_pipeline | pipeline | spec_dir, new_remaining_steps | 调整结果 | 执行中追加步骤（保留已完成） |
 | loom_write_handoff | pipeline | spec_dir?, stage?, task_id?, status?, summary?, artifacts?, data? | 写入结果 | 写入 stage 或 task handoff，并刷新 progress.md；status 允许 done/partial/blocked/failed |
-| loom_stage_checkpoint | pipeline | spec_dir?, stage, status?, summary?, artifacts?, data? | checkpoint 结果 | 写 stage handoff 并返回紧凑上下文；推进前必须先压缩 |
+| loom_stage_checkpoint | pipeline | spec_dir?, stage, status?, summary?, artifacts?, data? | checkpoint 结果 | 写 stage handoff 并返回紧凑上下文，通过 advance 单独推进 |
 | loom_get_memory | memory | spec_dir?, type?, limit? | Entry 列表 | 读取记忆条目 |
 | loom_add_memory | memory | spec_dir, type, content, context? | 新 Entry | 写入记忆条目 |
 | loom_attach_spec | session | spec_dir, project_root? | 绑定结果 | 绑定会话到 spec 目录 |
@@ -442,12 +442,10 @@ specs/<date+feature>/
 | qa | qa-analysis → qa-design → qa-approved → qa-execution → qa-signoff → qa-report | QA 验收流水线，含两次 human-approval gate |
 
 step.outputs 声明 `handoffs/<stage>.json` 时，先写对应 handoff；终止阶段同样校验 outputs。
-仅当宿主确实支持并执行原生压缩后，才以 `compression_confirmed=true` 或
-`--compression-confirmed` 确认。OpenCode 改为调用 `loom_compact_closed_stage` 并立刻结束本回合；
-工具返回只表示已受理，插件见到 `session.compaction.ended` 后才推进，不能在同一回合声明已压缩。
-checkpoint 只写交接，不证明压缩；宿主不支持且当前
-流程要求此门禁时保持阻断，报告需切换宿主或显式迁移，不能伪造确认或删除 output 绕过。
-未声明 handoff output 的阶段不触发该确认门禁；此 flag 不是运行时能力认证。
+通过正常的阶段校验后推进。OpenCode 可选择 `loom_compact_closed_stage` 代替普通推进，
+由插件先通过同样的阶段校验推进，再尽力请求宿主原生压缩。下一阶段按 handoff 和当前状态继续，
+无需等待压缩请求或完成事件。
+旧的 `compression_confirmed` 和 `--compression-confirmed` 仅为调用兼容保留。
 
 **动态选择模式**（`loom run --auto --request "<text>"` 或 MCP `loom_select_pipeline`）：
 
@@ -469,10 +467,9 @@ engine.advance() 执行检查（严格顺序）：
 2. 当前是否 human-approval gate？ → 是：拒绝，要求 --approve
 3. 当前阶段 outputs 完整性？     → 检查文件存在 + 无占位符
 4. gate_verdict 报告裁定？      → 检查 verdict === PASS
-5. 是否存在 next step？         → 否：拒绝（流水线已结束）
-6. 当前阶段若声明 handoff output，是否已确认上下文压缩？ → 否：拒绝，要求先压缩再确认
-7. 下一阶段 requires 前置条件？  → 检查文件/目录存在
-8. 全部通过 → store.transition(nextStage)
+5. 是否存在 next step？         → 否：记录流水线完成
+6. 下一阶段 requires 前置条件？  → 检查文件/目录存在
+7. 全部通过 → store.transition(nextStage)
 ```
 
 ### 5.4 门禁类型
@@ -482,7 +479,6 @@ engine.advance() 执行检查（严格顺序）：
 | human-approval | step.gate: human-approval | approved, spec-approved, qa-approved, qa-signoff | 用户执行 --approve |
 | gate_verdict | step.gate_verdict: \<filename\> | executing(test-report.md), verification(verify-report.md) | 报告 verdict === PASS |
 | 产物完整性 | step.outputs + checkStageOutputs() | 所有阶段 | 文件存在 + 无占位符 |
-| 上下文压缩 | step.outputs 含 handoffs/&lt;stage&gt;.json | 阶段推进前 | OpenCode：`loom_compact_closed_stage` 受理后结束回合，插件见证 `session.compaction.ended` 才推进。其他宿主执行 compress 后传 `compression_confirmed=true`。工具返回不等于已压缩 |
 | 前置条件 | step.requires + checkPreconditions() | 阶段入口 | 文件/目录存在 |
 
 **占位符检测规则**：`TBD`, `TODO`, `FIXME`, `XXX`（大小写敏感），`implement later`, `fill in details`, `placeholder text`（大小写不敏感），`{{VAR}}`（未渲染模板变量）。

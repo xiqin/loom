@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, copyFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -474,7 +474,7 @@ describe('happy path', () => {
 
     expect(r.ok).toBe(true);
     expect(r.path).toBe('handoffs/planning.json');
-    expect(r.next_required_action).toMatch(/compress closed-stage raw context/);
+    expect(r.next_required_action).toContain('loom_advance_pipeline');
     expect(r.handoff).toMatchObject({ stage: 'planning', task_id: 'planning', summary: '计划完成' });
     const progress = readFileSync(join(specDir, 'progress.md'), 'utf-8');
     expect(progress).toContain('## Handoffs');
@@ -529,16 +529,15 @@ pipelines:
     expect(r.advance).toMatchObject({
       ok: false,
       skipped: true,
-      compression_required: true,
-      required_action: 'compress_closed_stage_context'
+      required_action: 'loom_advance_pipeline'
     });
     expect(r.context.detail).toBe('summary');
     expect(r.context.handoffs_summary.length).toBeLessThanOrEqual(5);
     expect(r.context.current_stage).toBe('planning');
-    expect(r.next_required_action).toMatch(/compression_confirmed=true/);
+    expect(r.next_required_action).toContain('loom_advance_pipeline');
   });
 
-  it('advance requires compression confirmation after a stage handoff', async () => {
+  it('advances after a stage handoff without compression confirmation', async () => {
     const root = tmp();
     mkdirSync(join(root, '.loom'), { recursive: true });
     writeFileSync(join(root, '.loom', 'workflow.yaml'), `
@@ -578,20 +577,9 @@ pipelines:
       artifacts: ['plan.md']
     }, store, 's1');
 
-    const blocked = await executeToolCall('loom_advance_pipeline', {
-      spec_dir: 'specs/advance-compress',
-      project_root: root
-    }, store, 's1');
-    expect(blocked).toMatchObject({
-      ok: false,
-      compression_required: true,
-      required_action: 'compress_closed_stage_context'
-    });
-
     const advanced = await executeToolCall('loom_advance_pipeline', {
       spec_dir: 'specs/advance-compress',
-      project_root: root,
-      compression_confirmed: true
+      project_root: root
     }, store, 's1');
     expect(advanced).toMatchObject({ ok: true, from: 'planning', to: 'executing' });
   });

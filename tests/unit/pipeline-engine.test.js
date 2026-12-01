@@ -157,7 +157,7 @@ describe('PipelineEngine flow', () => {
     expect(r.to).toBe('planning');
   });
 
-  it('blocks advance when required stage handoff is missing', () => {
+  it('requires the declared stage handoff and advances once it is written', () => {
     const wf = `
 defaults:
   pipeline_type: feature
@@ -184,13 +184,7 @@ pipelines:
     expect(blocked.error).toContain('handoffs/planning.json');
 
     handoffEngine.store.writeStageHandoff('planning', { status: 'done', summary: 'plan ready' });
-    const needsCompression = handoffEngine.advance();
-    expect(needsCompression).toMatchObject({
-      ok: false,
-      compression_required: true,
-      required_action: 'compress_closed_stage_context'
-    });
-    expect(handoffEngine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'executing' });
+    expect(handoffEngine.advance()).toMatchObject({ ok: true, to: 'executing' });
   });
 
   it('refuses to auto-advance past a human-approval gate', () => {
@@ -244,8 +238,8 @@ pipelines:
     expect(context.recommended_reads).toContain('progress.md');
     expect(context.compression_policy.write_stage_handoff).toBe('handoffs/brainstorming.json');
     expect(context.compression_policy.preserve).toContain('pipeline.state.json');
-    expect(context.compression_policy.mandatory_before_next_stage).toBe(true);
-    expect(context.compression_policy.guidance).toContain('必须先写 handoff');
+    expect(context.compression_policy.mandatory_before_next_stage).toBe(false);
+    expect(context.compression_policy.guidance).toContain('可选');
   });
 });
 
@@ -355,7 +349,6 @@ selection_rules:
     mkdirSync(specDir, { recursive: true });
     const eng = new PipelineEngine(root, specDir);
     eng.initialize('feature');
-    const state = eng.store.read();
     eng.store.setDynamicSteps([
       { id: 'executing', skill: 'loom-subagent-driven-development', requires: [], outputs: ['test-report.md'], description: 'executing' },
       { id: 'verification', skill: 'loom-verification-before-completion', requires: ['test-report.md'], outputs: ['verify-report.md'], description: 'verification' }
@@ -426,7 +419,7 @@ selection_rules:
     expect(ids).toContain('verification');
   });
 
-  it('requires compression confirmation before low-risk executing advances', () => {
+  it('advances low-risk executing without a compression confirmation', () => {
     for (const pipelineType of ['chore', 'quickfix']) {
       const root = tmp();
       mkdirSync(join(root, '.loom'), { recursive: true });
@@ -439,14 +432,7 @@ selection_rules:
       eng.initialize(pipelineType);
       eng.store.writeStageHandoff('executing', { status: 'done', summary: `${pipelineType} done` });
 
-      const blocked = eng.advance();
-      expect(blocked, pipelineType).toMatchObject({
-        ok: false,
-        compression_required: true,
-        required_action: 'compress_closed_stage_context'
-      });
-      expect(eng.currentStage(), pipelineType).toBe('executing');
-      expect(eng.advance({ compressionConfirmed: true }), pipelineType).toMatchObject({ ok: true, to: 'verification' });
+      expect(eng.advance(), pipelineType).toMatchObject({ ok: true, to: 'verification' });
     }
   });
 
@@ -483,7 +469,7 @@ selection_rules:
     });
     eng.store.writeStageHandoff('converge', { status: 'done', summary: 'converged' });
 
-    const retry = eng.advance({ compressionConfirmed: true });
+    const retry = eng.advance();
     expect(retry).toMatchObject({ ok: true, retry: true, to: 'executing', convergence_round: 1 });
     expect(eng.currentStage()).toBe('executing');
   });

@@ -58,10 +58,12 @@ The snapshot algorithm `git-worktree-sha256-v1` binds:
 - `spec.md`, `requirements.json`, `plan.md` and immediate `tasks/` entries,
   even when specs are ignored.
 
-Only the selected spec's known runtime artifacts are excluded from the Git
-file list: `evidence/`, `receipts/`, `findings/`, `handoffs/`, `task-states/`,
+The selected spec's runtime artifacts are excluded from the Git file list:
+`evidence/`, `receipts/`, `findings/`, `handoffs/`, `task-states/`,
 `implementation-packets/`, `.loom-tasks/`, the test/verification/progress/state
-reports, analysis/convergence reports and `.loom-run.lock`. Spec, plan,
+reports, analysis/convergence reports, `review-request.md`, `review-feedback.md`,
+`review-response.md` and `.loom-run.lock`. Loom's generated
+`.loom/compliance/history.json` is also excluded. Spec, plan,
 requirements and task inputs remain bound. Other non-ignored files still
 affect the snapshot. Git-ignored dependencies, caches, environment
 variables, runtime versions, external services, external symlink contents and

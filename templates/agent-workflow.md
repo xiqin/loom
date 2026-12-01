@@ -47,8 +47,12 @@
 
 ## 账本、来源与证据
 
+- `spec.md` 开头说明要解决的问题、变更范围和关键验收；`plan.md` 开头给出实施顺序和任务链接，
+  再写影响实施的决定与验证。正文链接到对应任务和账本，避免重复展开字段、映射或测试步骤。
 - planning：当前 REQ/behavior 到真实 task 的映射完整；不要为了固定维度数量
   填无价值条目。新需求账本优先使用有原始来源、决策和示例的版本化契约。
+- 开工前核对关键行为的正常结果、具体失败或恢复结果及必须保留的旧行为。用
+  `loom intent packet` 检视 v2 任务的验收预期；确认后可冻结，执行和复核沿用同一判据。
 - executing：当前 behavior 有实际实现、持久化行为测试和真实日志/收据。
   只补 REQ 级映射而遗漏 behavior 级映射不算闭环。
 - verification：重新核对当前版本、实际命令结果、日志/收据内容与哈希；
@@ -63,15 +67,17 @@
 
 - `gate: human-approval` 必须等待明确审批；所需反馈必须是真实审查结论，
   不为清除门禁补一行 PASS。要求 runner/reviewer/ownership 的 gate 不因 approve 被绕过。
-- outputs 声明阶段 handoff 时，先写 handoff/checkpoint，再执行宿主实际支持的
-  原生压缩。OpenCode 调用 `loom_compact_closed_stage` 后必须立刻结束本回合；
-  该工具返回只表示请求已受理，插件在 `session.compaction.ended` 之后才推进。
-  其他宿主压缩完成后，才用 `--compression-confirmed` 或对应真实 API 确认推进。
-  同一回合不能既请求压缩又把 compression_confirmed 设为真。
-- checkpoint 本身只写紧凑事实，不证明宿主压缩，也不是推进操作。
-- 无原生压缩时先保存 handoff，按该索引重新加载当前批准事实；当前状态机仍要求
-  原生压缩确认的阶段保持阻断，说明需切换宿主或显式迁移工作流。不要伪造确认、
-  删除 handoff output 或改状态文件跳过门禁。
+- outputs 声明阶段 handoff 时，先写 handoff/checkpoint，再调用 `loom_advance_pipeline`
+  或 `loom run --advance` 按正常门禁推进。checkpoint 只保存紧凑事实。
+- 阶段压缩可选。OpenCode 可选择 `loom_compact_closed_stage` 代替普通推进。它先按相同门禁
+  推进，随后尽力请求宿主压缩。按工具返回的当前状态继续，无需等待压缩。
+- 续跑时读取当前阶段与 handoff，核对已批准事实并持续推进可执行工作，直至完成、
+  遇到真实阻塞、等待审批或用户取消。Loom 不设接续次数、回合数或配额上限。
+- 任务局部受阻时，保留该任务的阻塞原因，先做当前阶段已获批准且前置满足的独立任务。
+  交接记录最近一次有效验证和下一条可执行动作。同一失败重复出现时，先复现并定位根因，
+  再按结果修正或拆分任务。
+- 宿主提供可调用的自动接续能力时，按其实际接口使用。否则继续当前回合的可执行工作，
+  并保存 handoff 供后续回合恢复。
 - 长日志保存在 evidence 中，只把命令、结果、哈希、路径和剩余风险写入交接。
   Handoff 指纹过期时核对源码与已批准需求后刷新，不把旧摘要当作事实。
 

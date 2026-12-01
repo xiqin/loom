@@ -69,7 +69,11 @@ user-invocable: true
 
 用户确认方案后，写入 `specs/<date+feature>/spec.md` 和 `specs/<date+feature>/requirements.json`。文件夹命名格式：`<YYYY-MM-DD>+<功能名>`，如 `2026-04-26+user-management`。
 
-使用 `assets/spec-template.md` 作为结构模板，并按项目类型删去不适用章节。
+使用 `assets/spec-template.md`。首屏写清问题、本次范围和可观察的关键验收结果，已确认的非目标和仍需确认的问题一并列出；没有相应内容时省略该项。
+
+正文用 `### REQ-001 需求名称` 逐项展开，保留项目实际的 `REQ-xxx`，用短段和短列表说明适用条件、正常结果和适用的关键例外。目标概览只提炼判断标准，不逐条复述正文。接口、数据和方案取舍只在影响验收或兼容时展开。
+
+给出原始需求链接和同目录的 `requirements.json` 入口。结构化字段、行为维度、测试细目及来源版本写入账本，规格正文保留用户需要审查的业务含义和验收预期。删除模板引导文字、空项及不适用章节，不添加示例用的额外需求编号。
 
 新建来源可追溯需求采用 `schema_version: 2`。每项 `intent` 明确 `explicit` / `inferred`、准确原文引用、推断理由、决策及实际确认者、可观察例子、非目标、不变量、假设和未决问题。字段以当前 `loom intent draft` 生成的账本和运行时校验为准，命令见 `loom intent --help`；草稿不代替需求分析。已有旧账本不自动升级或伪造历史来源。
 
@@ -92,6 +96,7 @@ user-invocable: true
 - 一致性：架构、功能、接口、数据模型不能互相矛盾。
 - 范围：聚焦单个实现计划；过大时拆分。
 - 歧义：有两种解释时选定一种并写清楚。
+- 阅读顺序：先扫概览就能知道范围、关键验收及仍需确认的事项；需要核对某项需求时，可直接按 `REQ-xxx` 找到正常结果和重要例外。
 - 结构化需求：`spec.md` 的每个 `REQ-xxx` 必须出现在 `requirements.json`，每个 `required_categories` 必须有对应 behavior。
 
 ### Step 7：用户审查 Gate

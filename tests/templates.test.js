@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
+import { extractRequirementIds } from '../src/core/requirements.js';
 
 const ROOT = join(import.meta.dirname, '..');
 
@@ -159,18 +160,40 @@ describe('template schema', () => {
     expect(agents).not.toContain('从 `step_catalog` 选步骤');
   });
 
-  it('documents structured requirement dimensions in the brainstorming template', () => {
+  it('requires project .worktree checkouts instead of host-native worktrees', () => {
+    const skill = readFileSync(join(ROOT, 'skills', 'loom-using-git-worktrees', 'SKILL.md'), 'utf8');
+
+    expect(skill).toContain('git worktree add .worktree/<date>-<feature-name>');
+    expect(skill).toContain('禁止');
+    expect(skill).toContain('worktree_create');
+    expect(skill).not.toContain('原生工具优先');
+    expect(skill).not.toContain('优先使用平台原生工具');
+    expect(skill).not.toContain('superpower');
+  });
+
+  it('keeps the spec overview ahead of requirement details and structured fields in the skill', () => {
     const skill = readFileSync(join(ROOT, 'skills', 'loom-brainstorming', 'SKILL.md'), 'utf8');
     const template = readFileSync(join(ROOT, 'skills', 'loom-brainstorming', 'assets', 'spec-template.md'), 'utf8');
 
     for (const token of ['requirements.json', 'types', 'required_categories', 'behaviors']) {
       expect(skill, `loom-brainstorming SKILL.md should mention ${token}`).toContain(token);
-      expect(template, `spec-template.md should mention ${token}`).toContain(token);
     }
 
     for (const category of ['happy-path', 'invalid-input', 'authorization', 'atomicity', 'observability']) {
-      expect(template, `spec-template.md should mention ${category}`).toContain(category);
+      expect(skill, `loom-brainstorming SKILL.md should mention ${category}`).toContain(category);
     }
+    const [overview] = template.split('## 需求与验收');
+    expect(overview).toContain('## 概览');
+    expect(overview).toContain('**本次范围**');
+    expect(overview).toContain('**关键验收**');
+    expect(overview).toContain('**待决事项**');
+    expect(template).toContain('(requirements.json)');
+    expect(template).not.toContain('```json');
+    const sample = template
+      .split('## 关键规则与影响')[0]
+      .replace('REQ-001 <用动作或可观察结果命名>', 'REQ-042 恢复列表筛选')
+      .replace('<给定条件和操作，说明应观察到的结果。>', '刷新列表后恢复上次保存的筛选条件。');
+    expect(extractRequirementIds(sample)).toEqual(['REQ-042']);
   });
 
   it('documents traceability ledger output in the planning templates', () => {

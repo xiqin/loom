@@ -2,6 +2,8 @@
   "schema_version": 1,
   "typecheck": "Strict JSDoc checks on @ts-check quality boundaries; imported legacy JS is not represented as checked.",
   "format_files": [
+    "src/core/opencode-continuation.js",
+    "tests/hooks/opencode-continuation.test.js",
     "tests/commands/doctor-project-health.test.js",
     "src/commands/list.js",
     "tests/commands/list.test.js",

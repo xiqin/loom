@@ -92,7 +92,8 @@ export function isReportPassing(specDir, filename, options = {}) {
     if (!hasPass || hasFail) return false;
   }
   const declaresReceipt = /^\s*(?:[-*]\s*)?evidence-receipt\s*:/mi.test(content);
-  const needsEvidence = options.requireEvidence || options.requireRunner || options.trustedPublicKey || declaresReceipt;
+  const needsEvidence = options.requireEvidence || options.requireExecutionReceipt ||
+    options.requireRunner || options.trustedPublicKey || declaresReceipt;
   return !needsEvidence || validateReportEvidence(specDir, content, options).ok;
 }
 
@@ -112,69 +113,87 @@ export function validateReportEvidence(specDir, content, options = {}) {
   const errors = [];
 
   if (receiptFile) {
-    let checked;
-    try {
-      const root = realpathSync(specDir);
-      const candidate = resolve(specDir, receiptFile);
-      const inside = path => {
-        const rel = relative(root, path);
-        return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-      };
-      if (isAbsolute(receiptFile) || !inside(candidate) || !inside(realpathSync(candidate))) {
-        throw new Error('evidence-receipt escapes spec directory');
-      }
-      checked = validateReceiptFile(candidate, errors, {
-        specDir,
-        projectRoot: options.projectRoot || options.worktreeRoot,
-        requireVersionBinding: true,
-        requireRunner: options.requireRunner === true,
-        trustedPublicKey: options.trustedPublicKey
-      });
-      const receipt = checked.receipt;
-      if (receipt?.schema_version !== 2 || receipt?.kind !== 'test' || receipt?.verdict !== 'pass') {
-        errors.push('Report requires a passing v2 execution receipt');
-      }
-      if (options.expectedStage && receipt?.stage !== options.expectedStage) errors.push('Receipt stage mismatch');
-      const evidence = receipt?.evidence?.find(ev => ev.log_file === evidenceFile);
-      if (!evidence || evidence.command !== command || String(evidence.exit_code) !== exitCode ||
-        evidence.log_sha256 !== expectedHash || receipt?.snapshot?.sha256 !== field('evidence-snapshot-sha256')) {
-        errors.push('Report evidence fields do not match receipt');
-      }
-    } catch (error) {
-      errors.push(`Cannot validate evidence-receipt: ${error.message}`);
-    }
-    return { ok: errors.length === 0, errors, command, exitCode, evidenceFile,
-      authenticated: checked?.authenticated === true, versionBound: checked?.versionBound === true };
+    return validateReceiptReport(specDir, receiptFile, field, { command, exitCode, evidenceFile, expectedHash }, options);
   }
   if (options.requireRunner || options.trustedPublicKey) errors.push('Trusted runner evidence requires evidence-receipt');
+  else if (options.requireExecutionReceipt) errors.push('Verification requires evidence-receipt');
   if (!command) errors.push('missing evidence-command');
   if (exitCode !== '0') errors.push('evidence-exit-code must be 0');
   if (!evidenceFile) errors.push('missing evidence-file');
   if (!/^[a-f0-9]{64}$/.test(expectedHash || '')) errors.push('invalid evidence-sha256');
-  if (options.requireVersionBinding) {
-    const cwd = options.projectRoot || options.worktreeRoot;
-    if (cwd) {
-      try {
-        execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'ignore' });
-        if (!expectedTree) errors.push('missing evidence-git-tree');
-        if (!/^[a-f0-9]{64}$/.test(expectedDiff || '')) errors.push('invalid evidence-diff-sha256');
-        const actualTree = execFileSync('git', ['log', '-1', '--format=%T'], { cwd, encoding: 'utf8' }).trim();
-        execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'ignore' });
-        const specRelative = relative(resolve(cwd), resolve(specDir)).split(sep).join('/');
-        const pathspec = specRelative && !specRelative.startsWith('..') && !isAbsolute(specRelative)
-          ? [':(exclude)' + specRelative.replace(/\/$/, '') + '/**']
-          : [];
-        const actualDiff = execFileSync('git', ['diff', 'HEAD', '--', '.', ...pathspec], { cwd, encoding: 'buffer' });
-        const actualDiffHash = createHash('sha256').update(actualDiff).digest('hex');
-        if (actualTree !== expectedTree) errors.push('evidence-git-tree mismatch');
-        if (actualDiffHash !== expectedDiff) errors.push('evidence-diff-sha256 mismatch');
-      } catch (error) {
-        const nonGit = error?.status === 128 || /not a git repository/i.test(error?.stderr?.toString?.() || '');
-        if (!nonGit) errors.push('unable to verify evidence git binding');
-      }
-    }
-  }
+  if (options.requireVersionBinding) validateLegacyGitBinding(specDir, expectedTree, expectedDiff, options, errors);
 
+  const actualHash = validateEvidenceLog(specDir, evidenceFile, expectedHash, errors);
+  return { ok: errors.length === 0, errors, command, exitCode, evidenceFile, actualHash };
+}
+
+// 收据、版本绑定与日志检查分别保留原有错误顺序和路径安全边界。
+function validateReceiptReport(specDir, receiptFile, field, fields, options) {
+  const { command, exitCode, evidenceFile } = fields;
+  const errors = [];
+  let checked;
+  try {
+    const root = realpathSync(specDir);
+    const candidate = resolve(specDir, receiptFile);
+    const inside = path => {
+      const rel = relative(root, path);
+      return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    };
+    if (isAbsolute(receiptFile) || !inside(candidate) || !inside(realpathSync(candidate))) {
+      throw new Error('evidence-receipt escapes spec directory');
+    }
+    checked = validateReceiptFile(candidate, errors, {
+      specDir,
+      projectRoot: options.projectRoot || options.worktreeRoot,
+      requireVersionBinding: true,
+      requireRunner: options.requireRunner === true,
+      trustedPublicKey: options.trustedPublicKey
+    });
+    validateReceiptReportFields(checked.receipt, field, fields, options, errors);
+  } catch (error) {
+    errors.push(`Cannot validate evidence-receipt: ${error.message}`);
+  }
+  return { ok: errors.length === 0, errors, command, exitCode, evidenceFile,
+    authenticated: checked?.authenticated === true, versionBound: checked?.versionBound === true };
+}
+
+function validateReceiptReportFields(receipt, field, fields, options, errors) {
+  const { command, exitCode, evidenceFile, expectedHash } = fields;
+  if (receipt?.schema_version !== 2 || receipt?.kind !== 'test' || receipt?.verdict !== 'pass') {
+    errors.push('Report requires a passing v2 execution receipt');
+  }
+  if (options.expectedStage && receipt?.stage !== options.expectedStage) errors.push('Receipt stage mismatch');
+  const evidence = receipt?.evidence?.find(ev => ev.log_file === evidenceFile);
+  if (!evidence || evidence.command !== command || String(evidence.exit_code) !== exitCode ||
+    evidence.log_sha256 !== expectedHash || receipt?.snapshot?.sha256 !== field('evidence-snapshot-sha256')) {
+    errors.push('Report evidence fields do not match receipt');
+  }
+}
+
+function validateLegacyGitBinding(specDir, expectedTree, expectedDiff, options, errors) {
+  const cwd = options.projectRoot || options.worktreeRoot;
+  if (!cwd) return;
+  try {
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'ignore' });
+    if (!expectedTree) errors.push('missing evidence-git-tree');
+    if (!/^[a-f0-9]{64}$/.test(expectedDiff || '')) errors.push('invalid evidence-diff-sha256');
+    const actualTree = execFileSync('git', ['log', '-1', '--format=%T'], { cwd, encoding: 'utf8' }).trim();
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: 'ignore' });
+    const specRelative = relative(resolve(cwd), resolve(specDir)).split(sep).join('/');
+    const pathspec = specRelative && !specRelative.startsWith('..') && !isAbsolute(specRelative)
+      ? [':(exclude)' + specRelative.replace(/\/$/, '') + '/**']
+      : [];
+    const actualDiff = execFileSync('git', ['diff', 'HEAD', '--', '.', ...pathspec], { cwd, encoding: 'buffer' });
+    const actualDiffHash = createHash('sha256').update(actualDiff).digest('hex');
+    if (actualTree !== expectedTree) errors.push('evidence-git-tree mismatch');
+    if (actualDiffHash !== expectedDiff) errors.push('evidence-diff-sha256 mismatch');
+  } catch (error) {
+    const nonGit = error?.status === 128 || /not a git repository/i.test(error?.stderr?.toString?.() || '');
+    if (!nonGit) errors.push('unable to verify evidence git binding');
+  }
+}
+
+function validateEvidenceLog(specDir, evidenceFile, expectedHash, errors) {
   let actualHash = null;
   if (evidenceFile) {
     const candidate = resolve(specDir, evidenceFile);
@@ -197,7 +216,7 @@ export function validateReportEvidence(specDir, content, options = {}) {
     }
   }
 
-  return { ok: errors.length === 0, errors, command, exitCode, evidenceFile, actualHash };
+  return actualHash;
 }
 
 /**
@@ -222,7 +241,9 @@ export function inferStageFromArtifacts(specDir) {
       if (readdirSync(taskStatesDir).some(f => f.endsWith('.state.json'))) {
         return 'executing';
       }
-    } catch {}
+    } catch {
+      // 无法读取任务状态时，继续根据其他已有产物推断阶段。
+    }
   }
 
   if (has('artifact-analysis.json') && jsonStatusIn(specDir, 'artifact-analysis.json', ['pass'])) return 'approved';

@@ -196,7 +196,7 @@ loom doctor
 loom select --spec-dir specs/feat --request "重构状态管理，跨模块改动"
 ```
 
-阶段完成时使用 handoff 记录压缩后的交接摘要，便于后续阶段或无上下文续跑读取；`progress.md` 会自动刷新 Handoffs 摘要，不要手动编辑：
+阶段完成时使用 handoff 记录紧凑的交接摘要，便于后续阶段或无上下文续跑读取。`progress.md` 会自动刷新 Handoffs 摘要，无需手动编辑。
 
 ```bash
 loom handoff write --spec-dir specs/feat --stage planning --status done --summary "计划已确认" --artifacts plan.md,tasks/
@@ -205,6 +205,8 @@ loom status --spec-dir specs/feat
 ```
 
 MCP 客户端可调用 `loom_write_handoff` 写入相同结构的 stage 或 task handoff。`stage` 与 `task_id` 二选一，常用字段包括 `status`、`summary`、`artifacts` 和自定义 `data`；`status` 允许值为 `done`、`partial`、`blocked`、`failed`。
+
+阶段按产物、审批和验证等门禁推进。宿主原生压缩可用于减少后续回合的上下文开销，失败或不可用时按 handoff 继续。
 
 合规历史可以通过 `loom evidence` 规范化为 `loom.evidence.v1` 视图，用于本地检查、CI 导出或 PR 报告输入：
 

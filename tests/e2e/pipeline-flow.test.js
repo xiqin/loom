@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 
 import { PipelineEngine } from '../../src/core/pipeline-engine.js';
 import { PipelineStateStore } from '../../src/core/state-store.js';
+import { runVerification } from '../../src/core/verification-runner.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -114,9 +115,14 @@ const writePassingReport = (dir, file, command = 'npm test', coverage = requirem
   const diffHash = createHash('sha256').update(diff).digest('hex');
   write(dir, file, `verdict: PASS\nevidence-command: ${command}\nevidence-exit-code: 0\nevidence-file: evidence/${evidenceName}\nevidence-sha256: ${hash}\nevidence-git-tree: ${tree}\nevidence-diff-sha256: ${diffHash}${coverage ? `\n\n${coverage}` : ''}`);
 };
+const runPassingVerification = (projectRoot, specDir, args = ['-e', 'console.log("verification passed")']) =>
+  runVerification({
+    projectRoot, specDir, command: process.execPath, args,
+    requirements: requirementIdsFromSpec(specDir),
+  });
 
 describe('feature pipeline end-to-end (real workflow.yaml)', () => {
-  it('walks brainstorming → detail-expansion → planning → analyze-artifacts → approved → git-worktree → executing → converge → verification → code-review → synced', () => {
+  it('walks the real feature workflow and requires a current verification receipt at completion', async () => {
     const { root, specDir } = setupRealProject();
     const engine = new PipelineEngine(root, specDir);
     engine.initialize('feature');
@@ -162,7 +168,7 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
     expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'verification' });
 
     // verification → code-review-request requires verify-report PASS
-    writePassingReport(specDir, 'verify-report.md', 'npm run build');
+    expect((await runPassingVerification(root, specDir)).ok).toBe(true);
     writeStageHandoff(engine, 'verification', ['verify-report.md']);
     expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'code-review-request' });
 
@@ -183,9 +189,60 @@ describe('feature pipeline end-to-end (real workflow.yaml)', () => {
 
     expect(engine.currentStage()).toBe('synced');
 
+    // 审查产物及审计记录没有改变候选，旧验证收据可复用。
+    expect(engine.advance({ probe: true })).toMatchObject({ ok: true, complete: true, stage: 'synced' });
+
+    // 未跟踪的审查修复同样属于候选，进入 synced 后写入也会使收据失效。
+    write(root, 'review-fix.js', 'export const corrected = true;');
+    expect(engine.advance()).toMatchObject({
+      ok: false,
+      error: 'verify-report.md lacks a passing verification receipt for the final code snapshot.',
+    });
+    expect(engine.store.read().metadata?.completed).not.toBe(true);
+    expect((await runPassingVerification(root, specDir)).ok).toBe(true);
+    writeStageHandoff(engine, 'verification', ['verify-report.md']);
+    expect(engine.advance()).toMatchObject({ ok: true, complete: true, stage: 'synced' });
+
     // 状态文件完整、历史齐全
     const snap = new PipelineStateStore(specDir).snapshot();
     expect(snap.pipeline.stage_history.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('checks the isolated candidate when the selected review response is the terminal step', async () => {
+    const { root, specDir } = setupRealProject();
+    const worktree = tmp();
+    execFileSync('git', ['worktree', 'add', '--detach', worktree], { cwd: root });
+    const engine = new PipelineEngine(root, specDir);
+    const reviewedSteps = engine.getSteps('feature').filter(step => step.id !== 'synced');
+    expect(engine.initialize('feature', { dynamicSteps: reviewedSteps }).ok).toBe(true);
+    engine.store.transition('code-review-response');
+    engine.store.writeStageHandoff('git-worktree', { status: 'done', worktree });
+    write(specDir, 'review-response.md', '# 审查处理完毕');
+    writeStageHandoff(engine, 'code-review-response', ['review-response.md']);
+
+    // 旧式报告没有可用于隔离候选的执行收据。
+    writePassingReport(specDir, 'verify-report.md');
+    expect(engine.advance().error).toContain('passing verification receipt for the final code snapshot');
+
+    // 主工作区的真实收据也不能证明隔离候选。
+    expect((await runPassingVerification(root, specDir)).ok).toBe(true);
+    expect(engine.advance().error).toContain('passing verification receipt for the final code snapshot');
+    expect(new PipelineEngine(root, specDir, { worktreeRoot: root }).advance().error)
+      .toContain('does not match the git-worktree handoff');
+
+    write(worktree, 'candidate.cjs', 'module.exports = 42;');
+    expect((await runPassingVerification(worktree, specDir, [
+      '-e', "require('node:assert/strict').equal(require('./candidate.cjs'), 42)"
+    ])).ok).toBe(true);
+    expect(engine.advance({ probe: true })).toMatchObject({
+      ok: true, complete: true, stage: 'code-review-response',
+    });
+
+    // 入口文件属于候选；即使不是生产代码，新增约定也会改变绑定范围。
+    write(worktree, 'AGENTS.md', '# Current project rules');
+    expect(engine.advance().error).toContain('passing verification receipt for the final code snapshot');
+    expect((await runPassingVerification(worktree, specDir)).ok).toBe(true);
+    expect(engine.advance()).toMatchObject({ ok: true, complete: true, stage: 'code-review-response' });
   });
 
   it('blocks review-gate approval until review feedback exists', () => {

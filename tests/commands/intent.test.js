@@ -61,6 +61,49 @@ describe('real intent CLI', () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ changed: ['REQ-001'], requires_reapproval: ['REQ-001'], semantic_assessment: 'not_performed' });
   });
 
+  it('previews approved acceptance and normal regression expectations without writing a packet', () => {
+    const data = fixture();
+    const plan = data.ledger.requirements[0].behaviors[0].test_plan;
+    plan.inputs = ['Unknown item ID'];
+    plan.expected = ['Reading an unknown ID is rejected without a storage write.'];
+    plan.regression_expected = ['Reading an existing ID returns its stored value without a write.'];
+    data.save();
+
+    const preview = run(data.root, 'packet', '--spec-dir', 'specs/change', '--task', 'T1');
+
+    expect(preview.status, preview.stderr).toBe(0);
+    expect(JSON.parse(preview.stdout)).toMatchObject({ ok: true, packet: {
+      task_id: 'T1',
+      intent: { 'REQ-001': { examples: data.ledger.requirements[0].intent.examples } },
+      behaviors: [{ id: 'REQ-001-B01', test_plan: plan }],
+      semantic_verification: 'not_performed'
+    } });
+    expect(existsSync(join(data.specDir, 'implementation-packets'))).toBe(false);
+  });
+
+  it('detects changed regression expectations in a frozen task packet', () => {
+    const data = fixture();
+    const packetArgs = ['packet', '--spec-dir', 'specs/change', '--task', 'T1'];
+    const plan = data.ledger.requirements[0].behaviors[0].test_plan;
+    plan.regression_expected = ['Existing values still read successfully.'];
+    data.save();
+    expect(run(data.root, ...packetArgs, '--freeze').status).toBe(0);
+    const packetPath = join(data.specDir, 'implementation-packets/T1.json');
+    const before = readFileSync(packetPath, 'utf8');
+    expect(run(data.root, ...packetArgs, '--check').status).toBe(0);
+
+    plan.regression_expected = ['Existing values may be rewritten during a read.'];
+    data.save();
+
+    const check = run(data.root, ...packetArgs, '--check');
+    expect(check.status).toBe(1);
+    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, errors: [expect.stringContaining('stale')] });
+    expect(run(data.root, ...packetArgs, '--freeze').status).toBe(1);
+    expect(readFileSync(packetPath, 'utf8')).toBe(before);
+    expect(run(data.root, ...packetArgs, '--freeze', '--force').status).toBe(0);
+    expect(run(data.root, ...packetArgs, '--check').status).toBe(0);
+  }, 20000);
+
   it.each(['0', '-1', '1.5', 'Infinity', '9007199254740992'])('rejects invalid source-version %s with a useful diagnostic', version => {
     const data = fixture();
     const result = run(data.root, 'capture', '--spec-dir', 'specs/change', '--source-file', 'request.txt', '--id', 'SRC-002', '--source-version', version);

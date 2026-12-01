@@ -17,7 +17,7 @@ user-invocable: true
 
 ## 输出
 
-- `specs/<date+feature>/plan.md`：摘要 + Task 概览。
+- `specs/<date+feature>/plan.md`：交付摘要、按依赖排列的任务链接、关键决定和主要验证。
 - `specs/<date+feature>/tasks/T1.md`、`T2.md`...：每个 task 一个独立文件。
 - `specs/<date+feature>/traceability.json`：REQ 与 behavior 到 task/test/evidence 的结构化追踪账本；planning 阶段至少写入 REQ/behavior 到 task 的初始映射，tests/evidence 可先为空并由 executing 补齐。
 - `specs/<date+feature>/handoffs/planning.json`：规划阶段交接摘要。
@@ -28,13 +28,21 @@ user-invocable: true
 
 使用 `assets/plan-template.md` 和 `assets/task-template.md` 作为输出模板。
 
+## plan.md 的阅读顺序
+
+1. 开头用一句话说明交付结果，链接 `spec.md` 供读者查范围和需求。
+2. 在 `## Task 执行顺序与依赖关系` 中按依赖排列任务。每项使用 `- [T1 任务名称](tasks/T1.md)`，注明直接前置和可交付结果。任务标题写具体动作，读者可直接跳到对应文件。执行进度查阅 `progress.md`。
+3. 只写会影响实施的决定和跨任务验证。具体文件、实现步骤、测试命令和逐条验收留在 `tasks/Tn.md`；需求和 behavior 的完整映射留在 `traceability.json`。
+
+按实际任务替换示例，删去不适用的条目。任务文件的 `depends_on` 是调度依据，正文中的依赖说明与其一致。
+
 ## 执行流程
 
 1. 读取 `specs/<date+feature>/spec.md` 与 `specs/<date+feature>/requirements.json`，提取功能点、接口、数据模型、边界场景、Requirement ID 和 behaviors。
 2. 读取 `.loom/rules/constitution.md`；如存在，读取 `.loom/contexts/subagent-context.md`。
 3. 先规划文件结构：创建/修改哪些文件、每个文件职责、哪些文件一起变化。
 4. 按项目实际分层和依赖顺序拆 task：数据/模型 → 业务逻辑 → 接口/UI → 路由/配置 → 集成。
-5. 写 `specs/<date+feature>/plan.md` 概览，再为每个 task 写完整 `specs/<date+feature>/tasks/TN.md`。
+5. 按上述阅读顺序写 `specs/<date+feature>/plan.md`，再为每个 task 写完整 `specs/<date+feature>/tasks/TN.md`。
 6. 写 `specs/<date+feature>/traceability.json`，把每个 `REQ-xxx` 及其 `REQ-xxx-Bnn` behavior 映射到负责的 task；planning 阶段不允许遗漏 behavior。
 7. 自检并运行自动校验。
 8. 写入 `specs/<date+feature>/handoffs/planning.json`，摘要说明 task 拆分、依赖顺序、关键接口约束、REQ/behavior 映射、并行/串行边界和主要产物。
@@ -52,6 +60,13 @@ user-invocable: true
 - `requirements.json` 中每个 behavior 必须至少映射到一个 task；task 不得使用 `requirements.json` 中不存在的 `behavior_ids`。
 - **`owns` 集合不得有交集**：跨 task 的写入归属重叠会阻断计划校验，增加依赖或改为串行不能豁免。
 - 下游只读取上游产物时，在 `reads` 声明实际路径，并通过 `depends_on` 保证生产者先完成；有顺序的写读协作不违反计划的独占写入规则。
+
+## 开工前核对验收预期
+
+- 按已批准需求或原始复现写出可观察的输入和结果。对 bug 或关键不变量，先确认代表性的失败、边界或恢复结果，以及原有正常行为；新能力只记录真实可验证的预期。
+- 采用 v2 需求账本时，用当前行为的 `test_plan.inputs` 和 `test_plan.expected` 记录需验证的输入和结果。可用 `test_plan.regression_expected` 明确需要保留的既有正常路径，写明输入条件和可观察结果。测试文件和隔离方式可在实现后补齐。
+- 用 `loom intent packet --spec-dir <specDir> --task T1` 预览任务的验收、示例、约束和验证命令。已批准的预期可加 `--freeze` 保存实现包，并在开工或恢复前用 `--check` 核对。预期发生实质变化时回到相应需求确认，随后用 `--freeze --force` 按新决定重新生成实现包。
+- 交给实现者和审查者同一份判据。修复前后复用同一条件和预期，并执行正常路径的回归。审查时核对断言实际观察到的结果，比较它能否区分正确行为与最可能的错误实现。已采用独立失败信号的项目复用 `loom failure-signals` 记录探针和回归。
 
 ## traceability.json 初始账本
 
@@ -124,7 +139,7 @@ planning 完成后，拆分过程、中间推理和探索性搜索输出可以�
 禁止使用以下占位符，发现即视为未完成：TBD、TODO、implement later、fill in details、Similar to Task N、"add appropriate error handling"
 <!-- /loom:generate:rule:placeholder-scan-ban -->
 
-- [ ] `specs/<date+feature>/plan.md` 包含摘要和 Task 概览表。
+- [ ] `specs/<date+feature>/plan.md` 开头能看到交付结果、任务顺序及链接，且依赖关系与任务文件一致。
 - [ ] 每个 task 文件包含完整字段和可执行步骤。
 - [ ] 每个 task 的 `requirements` 与 `behavior_ids` 覆盖 `requirements.json` 中对应 REQ/behavior。
 - [ ] `specs/<date+feature>/traceability.json` 包含每个 REQ/behavior 到 task 的初始映射。

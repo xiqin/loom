@@ -1,5 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import plugin from '../../plugin.mjs';
@@ -146,15 +148,20 @@ pipelines:
         outputs: []
 `;
 
-function readyCompactionProject() {
+function compactionProject(workflow) {
   const project = uninitializedProject();
   mkdirSync(join(project, '.loom', 'memory'), { recursive: true });
   writeFileSync(join(project, '.loom', 'memory', 'constitution.md'), '# c');
-  writeFileSync(join(project, '.loom', 'workflow.yaml'), COMPACT_FLOW, 'utf-8');
+  writeFileSync(join(project, '.loom', 'workflow.yaml'), workflow, 'utf-8');
   const specDir = join(project, 'specs', 'demo');
   mkdirSync(specDir, { recursive: true });
   const engine = new PipelineEngine(project, specDir);
   engine.initialize('feature');
+  return { project, specDir, engine };
+}
+
+function readyCompactionProject() {
+  const { project, specDir, engine } = compactionProject(COMPACT_FLOW);
   writeFileSync(join(specDir, 'plan.md'), '# plan', 'utf-8');
   engine.store.writeStageHandoff('planning', { status: 'done', summary: 'plan ready' });
   return { project, engine };
@@ -162,8 +169,6 @@ function readyCompactionProject() {
 
 function compactionHarness(project, session = {}) {
   const tools = [];
-  const queue = [];
-  let waiting = null;
   const prompt = vi.fn().mockResolvedValue(undefined);
   const compact = session.compact === undefined
     ? vi.fn(async () => ({ id: 'msg_compact' }))
@@ -185,40 +190,8 @@ function compactionHarness(project, session = {}) {
       prompt,
       get: vi.fn(async () => ({ location: { directory: project } })),
     },
-    event: {
-      subscribe({ signal } = {}) {
-        return (async function* () {
-          while (!signal?.aborted) {
-            while (queue.length > 0 && !signal?.aborted) yield queue.shift();
-            if (signal?.aborted) return;
-            await new Promise((resolve) => {
-              if (queue.length > 0 || signal?.aborted) {
-                resolve();
-                return;
-              }
-              const finish = () => {
-                signal?.removeEventListener('abort', finish);
-                waiting = null;
-                resolve();
-              };
-              waiting = finish;
-              signal?.addEventListener('abort', finish, { once: true });
-            });
-          }
-        })();
-      },
-    },
   };
-  return {
-    ctx,
-    tools,
-    prompt,
-    compact,
-    push(event) {
-      queue.push(event);
-      waiting?.();
-    },
-  };
+  return { ctx, tools, prompt, compact };
 }
 
 async function loadCompactionTool(project, session) {
@@ -228,117 +201,208 @@ async function loadCompactionTool(project, session) {
   return { ...harness, cleanup, tool };
 }
 
-describe('OpenCode stage compaction tool', () => {
-  it('admits compaction without advancing or confirming it', async () => {
-    const { project, engine } = readyCompactionProject();
-    const { tool, compact, prompt, cleanup } = await loadCompactionTool(project);
+const worktreeFixtureRoots = [];
+afterEach(() => {
+  for (const root of worktreeFixtureRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
-    const admitted = await tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: project }
-    );
-    const duplicate = await tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: project }
-    );
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+}
 
-    expect(admitted.content).toContain('立刻结束本回合');
-    expect(admitted.content).toContain('不要把 compression_confirmed 设为真');
-    expect(duplicate.content).toContain('压缩尚未完成');
-    expect(compact).toHaveBeenCalledTimes(1);
-    expect(compact).toHaveBeenCalledWith({ sessionID: 'ses_stage' });
-    expect(prompt).not.toHaveBeenCalled();
-    expect(engine.currentStage()).toBe('planning');
-    cleanup();
+function readyIsolatedVerification() {
+  const { project, specDir, engine } = compactionProject(`
+defaults:
+  pipeline_type: feature
+pipelines:
+  feature:
+    steps:
+      - id: verification
+        next: review-gate
+        outputs: [verify-report.md, handoffs/verification.json]
+        gate_verdict: verify-report.md
+        evidence_required: true
+        validators: [verification-artifacts]
+      - id: review-gate
+        gate: human-approval
+        outputs: []
+`);
+  worktreeFixtureRoots.push(project);
+  git(project, 'init');
+  writeFileSync(join(project, 'candidate.js'), 'console.log("base");\n');
+  git(project, 'add', 'candidate.js');
+  git(
+    project,
+    '-c',
+    'user.name=Loom',
+    '-c',
+    'user.email=loom@example.test',
+    '-c',
+    'commit.gpgSign=false',
+    'commit',
+    '-m',
+    'fixture'
+  );
+  const declared = '.worktree/candidate';
+  const worktree = join(project, declared);
+  mkdirSync(join(project, '.worktree'));
+  git(project, 'worktree', 'add', '--detach', worktree);
+  writeFileSync(join(project, 'candidate.js'), 'console.log("main");\n');
+  writeFileSync(join(worktree, 'candidate.js'), 'console.log("candidate");\n');
+  const log = execFileSync(process.execPath, ['candidate.js'], { cwd: worktree });
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  mkdirSync(join(specDir, 'evidence'));
+  writeFileSync(join(specDir, 'evidence', 'node.log'), log);
+  const report = [
+    'verdict: PASS',
+    'evidence-command: node candidate.js',
+    'evidence-exit-code: 0',
+    'evidence-file: evidence/node.log',
+    `evidence-sha256: ${sha(log)}`,
+    `evidence-git-tree: ${git(worktree, 'log', '-1', '--format=%T').toString().trim()}`,
+    `evidence-diff-sha256: ${sha(git(worktree, 'diff', 'HEAD', '--', '.'))}`,
+  ].join('\n');
+  for (const name of ['verify-report.md', 'test-report.md']) {
+    writeFileSync(join(specDir, name), report);
+  }
+  for (const name of ['spec.md', 'plan.md']) writeFileSync(join(specDir, name), '# 测试夹具\n');
+  engine.store.writeStageHandoff('git-worktree', { status: 'done', worktree: declared });
+  engine.store.writeStageHandoff('verification', { status: 'done', artifacts: ['verify-report.md'] });
+  return { project, worktree, engine };
+}
+
+describe('OpenCode 隔离工作树的验证证据', () => {
+  it('从唯一 spec 读取日志，核对隔离候选并在请求压缩前推进', async () => {
+    const { project, worktree, engine } = readyIsolatedVerification();
+    const stateAtRequest = vi.fn(() => engine.currentStage());
+    const { tool, compact, prompt, cleanup } = await loadCompactionTool(project, { compact: stateAtRequest });
+    try {
+      const result = await tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: project }
+      );
+      expect(result.content).toContain('推进到 review-gate');
+      expect(compact).toHaveBeenCalledExactlyOnceWith({ sessionID: 'ses_stage' });
+      expect(stateAtRequest).toHaveReturnedWith('review-gate');
+      expect(engine.currentStage()).toBe('review-gate');
+      expect(prompt).not.toHaveBeenCalled();
+      expect(existsSync(join(worktree, 'specs'))).toBe(false);
+    } finally {
+      cleanup();
+    }
   });
 
-  it('does not advance when the host rejects or cannot compact', async () => {
+  it.each([
+    [
+      '隔离代码在预检后变化',
+      ({ worktree }) => writeFileSync(join(worktree, 'candidate.js'), 'console.log("drift");\n'),
+      /lacks a valid PASS/,
+    ],
+    [
+      '交接在预检后指向另一工作树',
+      ({ engine, project }) => {
+        engine.store.writeStageHandoff('git-worktree', { status: 'done', worktree: project });
+      },
+      /工作树交接已改变/,
+    ],
+  ])('锁内复核拦截推进：%s', async (_label, change, reason) => {
+    const fixture = readyIsolatedVerification();
+    const { project, engine } = fixture;
+    const { ctx, tool, compact, cleanup } = await loadCompactionTool(project);
+    try {
+      ctx.session.get.mockImplementationOnce(async () => {
+        change(fixture);
+        return { location: { directory: project } };
+      });
+      const result = await tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: project }
+      );
+
+      expect(result.content).toMatch(reason);
+      expect(engine.currentStage()).toBe('verification');
+      expect(compact).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('不使用其他仓库的工作树，也不回退到主工作区', async () => {
+    const { project, engine } = readyIsolatedVerification();
+    const other = join(project, 'other-repo');
+    mkdirSync(other);
+    git(other, 'init');
+    engine.store.writeStageHandoff('git-worktree', { status: 'done', worktree: other });
+    const { tool, compact, cleanup } = await loadCompactionTool(project);
+    try {
+      const result = await tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: project }
+      );
+
+      expect(result.content).toContain('不是当前仓库的工作树根目录');
+      expect(compact).not.toHaveBeenCalled();
+      expect(engine.currentStage()).toBe('verification');
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('OpenCode stage compaction tool', () => {
+  it('advances and returns while the optional host request is pending', async () => {
+    const { project, engine } = readyCompactionProject();
+    const { tool, compact, prompt, cleanup } = await loadCompactionTool(project, {
+      compact: vi.fn(() => new Promise(() => {})),
+    });
+    try {
+      const result = await tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: project }
+      );
+
+      expect(result.content).toContain('推进到 executing');
+      expect(result.content).toContain('尝试请求宿主原生压缩');
+      expect(compact).toHaveBeenCalledExactlyOnceWith({ sessionID: 'ses_stage' });
+      expect(prompt).not.toHaveBeenCalled();
+      expect(engine.currentStage()).toBe('executing');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('advances when the host rejects or cannot compact', async () => {
     const rejected = readyCompactionProject();
     const failing = await loadCompactionTool(rejected.project, {
       compact: vi.fn(async () => {
         throw new Error('busy');
       }),
     });
-    const failure = await failing.tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: rejected.project }
-    );
-    expect(failure.content).toContain('busy');
-    expect(failure.content).toContain('不要伪造 compression_confirmed');
-    expect(rejected.engine.currentStage()).toBe('planning');
-    failing.cleanup();
+    const log = vi.spyOn(console, 'log');
+    try {
+      const result = await failing.tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: rejected.project }
+      );
+      expect(result.content).toContain('推进到 executing');
+      expect(rejected.engine.currentStage()).toBe('executing');
+      await vi.waitFor(() => expect(log).toHaveBeenCalledWith('[loom] 可选压缩请求失败：busy'));
+    } finally {
+      log.mockRestore();
+      failing.cleanup();
+    }
 
     const unavailable = readyCompactionProject();
     const missing = await loadCompactionTool(unavailable.project, { compact: null });
-    const blocked = await missing.tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: unavailable.project }
-    );
-    expect(blocked.content).toContain('没有 session.compact');
-    expect(unavailable.engine.currentStage()).toBe('planning');
-    missing.cleanup();
-  });
-
-  it('ignores a stale completion and advances only after the matching ended event', async () => {
-    const { project, engine } = readyCompactionProject();
-    const { tool, prompt, push, cleanup } = await loadCompactionTool(project);
-    await tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: project }
-    );
-
-    push({
-      type: 'session.compaction.ended',
-      created: Date.now() - 60_000,
-      data: { sessionID: 'ses_stage', inputID: 'msg_other' },
-    });
-    push({
-      type: 'session.compaction.failed',
-      data: { sessionID: 'ses_other', error: { message: 'other session' } },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(prompt).not.toHaveBeenCalled();
-    expect(engine.currentStage()).toBe('planning');
-
-    push({
-      type: 'session.compaction.ended',
-      data: { sessionID: 'ses_stage', inputID: 'msg_compact' },
-    });
-    await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
-
-    expect(prompt.mock.calls[0][0]).toMatchObject({
-      sessionID: 'ses_stage',
-      delivery: 'queue',
-    });
-    expect(prompt.mock.calls[0][0].text).toContain('推进到 executing');
-    expect(prompt.mock.calls[0][0].text).toContain('不要设置 compression_confirmed');
-    expect(engine.currentStage()).toBe('executing');
-    cleanup();
-  });
-
-  it('reports host compaction failure without advancing', async () => {
-    const { project, engine } = readyCompactionProject();
-    const { tool, prompt, push, cleanup } = await loadCompactionTool(project);
-    await tool.execute(
-      { spec_dir: 'specs/demo' },
-      { sessionID: 'ses_stage', directory: project }
-    );
-
-    push({
-      type: 'session.compaction.failed',
-      properties: { sessionID: 'ses_stage', error: 'disk full' },
-    });
-    await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
-    expect(prompt.mock.calls[0][0].text).toContain('disk full');
-    expect(engine.currentStage()).toBe('planning');
-
-    push({
-      type: 'session.compaction.ended',
-      data: { sessionID: 'ses_stage', inputID: 'msg_compact' },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(prompt).toHaveBeenCalledTimes(1);
-    expect(engine.currentStage()).toBe('planning');
-    cleanup();
+    try {
+      const result = await missing.tool.execute(
+        { spec_dir: 'specs/demo' },
+        { sessionID: 'ses_stage', directory: unavailable.project }
+      );
+      expect(result.content).toContain('跳过可选压缩');
+      expect(unavailable.engine.currentStage()).toBe('executing');
+    } finally {
+      missing.cleanup();
+    }
   });
 });

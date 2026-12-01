@@ -38,7 +38,7 @@ function readDeclarations(specDir) {
     });
 }
 
-function readDeclaredTaskStatus(specDir, taskId, role) {
+function readDeclaredTaskState(specDir, taskId, role) {
   const file = `task-states/${taskId}.state.json`;
   let bytes;
   try {
@@ -65,7 +65,7 @@ function readDeclaredTaskStatus(specDir, taskId, role) {
       `Invalid ${role} state ${taskId} (${file}): expected matching task_id and status`
     );
   }
-  return state.status;
+  return state;
 }
 
 function assertNoActiveFileConflicts(specDir, target, tasks) {
@@ -74,7 +74,7 @@ function assertNoActiveFileConflicts(specDir, target, tasks) {
     if (peer.id === target.id) continue;
     const [conflict] = detectConflicts([target, peer]);
     if (!conflict) continue;
-    const status = readDeclaredTaskStatus(specDir, peer.id, 'conflicting task');
+    const status = readDeclaredTaskState(specDir, peer.id, 'conflicting task')?.status ?? null;
     // Unknown states must not silently release a potentially active writer.
     if (status === null || RELEASED_TASK_STATUSES.has(status)) continue;
     blockers.push(`${peer.id} (${status}): ${conflict.overlaps.join('; ')}`);
@@ -82,6 +82,33 @@ function assertNoActiveFileConflicts(specDir, target, tasks) {
   if (blockers.length > 0) {
     throw new Error(`Cannot start ${target.id}; file conflicts: ${blockers.join('; ')}`);
   }
+}
+
+function validateTaskGraph(tasks) {
+  const { taskById, dependencies, errors, cycle } = analyzeTaskDependencies(tasks);
+  if (errors.length > 0) throw new Error(`Invalid task dependency graph: ${errors.join('; ')}`);
+  if (cycle) throw new Error(`Task dependency cycle: ${cycle.join(' -> ')}`);
+  return { taskById, dependencies };
+}
+
+function assertDeclaredTaskReady(specDir, task, tasks, dependencies) {
+  const visited = new Set();
+  const pending = [...dependencies.get(task.id)];
+  const blockers = [];
+  // Walk ancestors even when an intermediate task is marked done.
+  while (pending.length > 0) {
+    const prerequisite = pending.pop();
+    if (visited.has(prerequisite)) continue;
+    visited.add(prerequisite);
+    const status =
+      readDeclaredTaskState(specDir, prerequisite, 'prerequisite')?.status ?? 'missing';
+    if (status !== 'done') blockers.push(`${prerequisite} (${status})`);
+    for (const ancestor of dependencies.get(prerequisite)) pending.push(ancestor);
+  }
+  if (blockers.length > 0) {
+    throw new Error(`Cannot start ${task.id}; unfinished prerequisites: ${blockers.join(', ')}`);
+  }
+  assertNoActiveFileConflicts(specDir, task, tasks);
 }
 
 /** Read-only admission check; callers serialize this check and the subsequent write. */
@@ -92,25 +119,36 @@ export function assertTaskStartReady(specDir, taskId) {
   if (taskId !== canonicalId) {
     throw new Error(`Task start requires canonical state ID ${canonicalId}, not ${taskId}`);
   }
-  const { taskById, dependencies, errors, cycle } = analyzeTaskDependencies(tasks);
-  if (errors.length > 0) throw new Error(`Invalid task dependency graph: ${errors.join('; ')}`);
-  if (cycle) throw new Error(`Task dependency cycle: ${cycle.join(' -> ')}`);
-  if (!taskById.has(taskId)) throw new Error(`Undeclared task: ${taskId}`);
+  const { taskById, dependencies } = validateTaskGraph(tasks);
+  const task = taskById.get(taskId);
+  if (!task) throw new Error(`Undeclared task: ${taskId}`);
+  assertDeclaredTaskReady(specDir, task, tasks, dependencies);
+}
 
-  const visited = new Set();
-  const pending = [...dependencies.get(taskId)];
-  const blockers = [];
-  // Walk ancestors even when an intermediate task is marked done.
-  while (pending.length > 0) {
-    const prerequisite = pending.pop();
-    if (visited.has(prerequisite)) continue;
-    visited.add(prerequisite);
-    const status = readDeclaredTaskStatus(specDir, prerequisite, 'prerequisite') ?? 'missing';
-    if (status !== 'done') blockers.push(`${prerequisite} (${status})`);
-    for (const ancestor of dependencies.get(prerequisite)) pending.push(ancestor);
+/** List pending work alongside known, locally blocked tasks without taking ownership. */
+export function findReadyTaskIds(specDir, blockedTaskIds) {
+  const tasks = readDeclarations(specDir);
+  const { taskById, dependencies } = validateTaskGraph(tasks);
+  // Legacy and mixed states cannot establish that the blocker is local to the graph.
+  for (const id of blockedTaskIds) {
+    if (!taskById.has(id)) return [];
+    const state = readDeclaredTaskState(specDir, id, 'blocker');
+    if (!state || state.status === 'done' || (state.status !== 'blocked' && !state.blocker)) {
+      return [];
+    }
   }
-  if (blockers.length > 0) {
-    throw new Error(`Cannot start ${taskId}; unfinished prerequisites: ${blockers.join(', ')}`);
+  const blocked = new Set(blockedTaskIds);
+  const ready = [];
+  for (const task of tasks) {
+    if (task.owns.length === 0 || blocked.has(task.id)) continue;
+    try {
+      const state = readDeclaredTaskState(specDir, task.id, 'candidate');
+      if (state && (state.status !== 'pending' || state.blocker)) continue;
+      assertDeclaredTaskReady(specDir, task, tasks, dependencies);
+      ready.push(task.id);
+    } catch {
+      // Unreadable or inadmissible candidates are not offered for continuation.
+    }
   }
-  assertNoActiveFileConflicts(specDir, taskById.get(taskId), tasks);
+  return ready;
 }

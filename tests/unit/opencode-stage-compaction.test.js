@@ -4,11 +4,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PipelineEngine } from '../../src/core/pipeline-engine.js';
 import {
-  acceptedCompactionText,
-  advanceWitnessedStage,
-  classifyCompactionEvent,
-  continuationText,
-  failureText,
+  advanceClosedStage,
   inspectClosedStageCompression,
 } from '../../src/core/opencode-stage-compaction.js';
 
@@ -84,11 +80,11 @@ describe('inspectClosedStageCompression', () => {
     const gate = inspectClosedStageCompression(root, 'specs/demo');
 
     expect(gate.ok).toBe(false);
-    expect(gate.message).toContain('还不能请求压缩');
+    expect(gate.message).toContain('当前阶段不能推进');
     expect(engine.currentStage()).toBe('planning');
   });
 
-  it('refuses stages that do not require host compaction and does not advance', () => {
+  it('leaves stages without handoffs to the ordinary advance entry point', () => {
     const root = setupProject(FLOW);
     const specDir = join(root, 'specs', 'demo');
     mkdirSync(specDir, { recursive: true });
@@ -99,7 +95,7 @@ describe('inspectClosedStageCompression', () => {
     const gate = inspectClosedStageCompression(root, 'specs/demo');
 
     expect(gate.ok).toBe(false);
-    expect(gate.message).toContain('不要求宿主压缩');
+    expect(gate.message).toContain('普通流水线推进入口');
     expect(engine.currentStage()).toBe('brainstorming');
   });
 
@@ -122,7 +118,7 @@ pipelines:
     const before = stateText(specDir);
 
     const gate = inspectClosedStageCompression(root, 'specs/demo');
-    const preview = engine.advance({ probe: true, compressionConfirmed: true });
+    const preview = engine.advance({ probe: true });
 
     expect(gate.ok).toBe(false);
     expect(gate.message).toContain('没有下一步');
@@ -140,92 +136,25 @@ pipelines:
   });
 });
 
-describe('classifyCompactionEvent', () => {
-  const record = {
-    sessionID: 'ses_1',
-    requestedAt: 1_700_000_000_000,
-    compactID: 'msg_1',
-    stage: 'planning',
-  };
-
-  it('ignores stale, mismatched, and unrelated events', () => {
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.ended',
-      created: 1_699_000_000,
-      data: { sessionID: 'ses_1', inputID: 'msg_1' },
-    }, record)).toBe('ignore');
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.ended',
-      data: { sessionID: 'ses_1', inputID: 'msg_other' },
-    }, record)).toBe('ignore');
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.ended',
-      properties: { sessionID: 'ses_other' },
-    }, record)).toBe('ignore');
-    expect(classifyCompactionEvent({
-      type: 'session.updated',
-      data: { sessionID: 'ses_1' },
-    }, record)).toBe('ignore');
-    expect(classifyCompactionEvent(null, record)).toBe('ignore');
-  });
-
-  it('accepts a matching completion without a timestamp and a failure separately', () => {
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.ended',
-      data: { sessionID: 'ses_1', inputID: 'msg_1' },
-    }, record)).toBe('complete');
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.ended',
-      properties: { sessionID: 'ses_1' },
-    }, record)).toBe('complete');
-    expect(classifyCompactionEvent({
-      type: 'session.compaction.failed',
-      data: { sessionID: 'ses_1', inputID: 'msg_1', error: { message: 'boom' } },
-    }, record)).toBe('fail');
-  });
-});
-
-describe('advanceWitnessedStage', () => {
-  it('advances planning to executing only after a witnessed request', async () => {
-    const { root, specDir, engine } = readyPlanning();
-
-    const advanced = await advanceWitnessedStage({
-      sessionID: 'ses_1',
-      projectRoot: root,
-      specDir,
-      stage: 'planning',
-    });
+describe('advanceClosedStage', () => {
+  it('advances planning to executing without a compaction event', async () => {
+    const { root, engine } = readyPlanning();
+    const gate = inspectClosedStageCompression(root, 'specs/demo');
+    const advanced = await advanceClosedStage(gate, { cancelled: false });
 
     expect(advanced).toMatchObject({ ok: true, from: 'planning', to: 'executing' });
     expect(engine.currentStage()).toBe('executing');
-    expect(continuationText({ stage: 'planning' }, advanced)).toContain('推进到 executing');
-    expect(continuationText({ stage: 'planning' }, advanced)).toContain('不要设置 compression_confirmed');
   });
 
-  it('does not advance when the witnessed stage is no longer current', async () => {
-    const { root, specDir, engine } = readyPlanning();
-    expect(engine.advance({ compressionConfirmed: true })).toMatchObject({ ok: true, to: 'executing' });
+  it('does not advance twice when the stage changes after the preflight', async () => {
+    const { root, engine } = readyPlanning();
+    const gate = inspectClosedStageCompression(root, 'specs/demo');
+    expect(engine.advance()).toMatchObject({ ok: true, to: 'executing' });
 
-    const refused = await advanceWitnessedStage({
-      sessionID: 'ses_1',
-      projectRoot: root,
-      specDir,
-      stage: 'planning',
-    });
+    const refused = await advanceClosedStage(gate, { cancelled: false });
 
     expect(refused.ok).toBe(false);
     expect(refused.error).toContain('executing');
     expect(engine.currentStage()).toBe('executing');
-  });
-});
-
-describe('compaction text', () => {
-  it('tells the model that acceptance is not compaction', () => {
-    expect(acceptedCompactionText('planning')).toContain('立刻结束本回合');
-    expect(acceptedCompactionText('planning')).toContain('不要把 compression_confirmed 设为真');
-    expect(failureText({ stage: 'planning' }, {
-      data: { error: { message: 'disk full' } },
-    })).toContain('disk full');
-    expect(continuationText({ stage: 'planning' }, { ok: false, error: 'locked' })).toContain('locked');
   });
 });

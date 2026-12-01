@@ -45,6 +45,10 @@ user-invocable: true
 7. 输出 `specs/<date+feature>/verify-report.md`。
 8. 写入 `specs/<date+feature>/handoffs/verification.json`，摘要说明验证结论、证据命令、关键产物和剩余风险。
 
+如果当前工作流后续有代码审查，用 `loom verify run --cwd <候选工作区> --spec-dir <原规格绝对路径> --stage verification -- <验证命令>` 生成
+绑定候选快照的 `verify-report.md` 和执行收据。候选在隔离工作树时，运行命令的目录使用该工作树，报告仍保存到原 spec。
+收尾时复用仍有效的收据；快照或证据已变化时，完成所有写入后复验，并刷新引用旧报告的过期 handoff。
+
 <!-- loom:generate:rule:capability-evidence -->
 **按实际能力核验失败、恢复与资源证据**
 

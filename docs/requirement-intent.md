@@ -133,11 +133,31 @@ are labeled `requires-project-commands`, never assigned a guessed `npm test`.
 No command is executed by packet generation. Source/input/payload hashes
 provide integrity, not test success or semantic coverage.
 
+Preview the current task's behavior, examples, invariants, and verification
+expectations before implementation. After the expectations are agreed, freeze
+them with the task inputs and verify the same packet when resuming:
+
+```sh
+loom intent packet --spec-dir specs/<name> --task T1
+loom intent packet --spec-dir specs/<name> --task T1 --freeze
+loom intent packet --spec-dir specs/<name> --task T1 --check
+```
+
+A behavior's optional `test_plan.regression_expected` lists existing behavior
+that should keep working. Review it alongside the expected outcome for the change.
+
 Packet checking rebuilds from current inputs and detects edited payloads even
 if their self-hash was recomputed. An old unversioned packet requires explicit
-regeneration. Generation refuses existing files unless `--force` is passed to
-the packet script, refuses symlink outputs and publishes through a temporary
-file. This does not rewrite active pipeline state.
+regeneration. Freeze refuses existing files unless `--freeze --force` is
+explicitly selected after approved expectations change. It refuses symlink
+outputs and publishes through a temporary file. Packet operations leave the
+active pipeline state intact.
+
+An updated task file or traceability ledger can make the full packet stale even
+when the approved expectations still match. Compare the preview with the frozen
+packet before replacing it. Changes confined to execution evidence need no new
+business decision. Changes to acceptance expectations follow the existing review
+and approval process.
 
 Legacy-run migration now preserves v2 source artifacts when present, resets
 requirement statuses and intent decisions to proposed, and still does not

@@ -43,6 +43,12 @@ quickfix / chore / hotfix / bugfix 等轻量流程不在 verification 声明 `ve
 
 `step_catalog` 也声明同样的 validators，由 `tests/templates.test.js` 的 `keeps step_catalog validators aligned with pipeline validators` 测试防漂移。
 
+有 `verification` 执行证据门禁且后续包含 `code-review-response` 的流程，在最终阶段完成前
+复核 `verify-report.md` 对应的真实验证收据和当前候选快照。有效的原收据可直接复用。
+审查补丁或收尾操作改变了快照时，在所有写入完成后用 `loom verify run` 重跑验证，
+并刷新引用了旧验证报告的 handoff。隔离工作树使用同一仓库中交接指向的候选目录。
+已有流程若仅有旧格式的文本报告，在首次通过此收尾检查前需生成 v2 执行收据。
+
 ## 审批门禁
 
 `approve()` 除常规检查外：

@@ -1,16 +1,13 @@
 import { existsSync, readdirSync, mkdirSync, cpSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { STAGE_COMPACTION_TOOL } from './src/core/compression-guidance.js';
+import { createContinuationControl } from './src/core/opencode-continuation.js';
 import {
+  advanceClosedStage,
   inspectClosedStageCompression,
-  advanceWitnessedStage,
-  classifyCompactionEvent,
-  continuationText,
-  failureText,
-  acceptedCompactionText,
 } from './src/core/opencode-stage-compaction.js';
 
 const _require = createRequire(import.meta.url);
@@ -161,26 +158,33 @@ async function projectRootFor(ctx, context, sessionID) {
   return session?.location?.directory || null;
 }
 
-async function say(ctx, sessionID, text) {
-  if (!text || typeof ctx.session?.prompt !== 'function') {
-    console.log(`[loom] ${text}`);
-    return;
+async function prepareStageAdvance(ctx, input, context, sessionID, continuation) {
+  const projectRoot = await projectRootFor(ctx, context, sessionID);
+  if (!projectRoot) throw new Error('无法解析会话目录。');
+  if (ctx.location?.directory && resolve(projectRoot) !== resolve(ctx.location.directory)) {
+    throw new Error('会话目录与插件实例不一致。');
   }
-  try {
-    await ctx.session.prompt({ sessionID, text, delivery: 'queue' });
-  } catch (err) {
-    console.log(`[loom] ${text}`);
-    console.log(`[loom] continuation prompt failed: ${err?.message || err}`);
-  }
+  const gate = inspectClosedStageCompression(projectRoot, input?.spec_dir);
+  if (!gate.ok) throw new Error(gate.message);
+  await continuation.checkCompactionTarget(sessionID, gate);
+  return gate;
 }
 
-function registerStageCompactionTool(ctx, pending) {
+function requestOptionalCompaction(ctx, sessionID) {
+  if (typeof ctx.session?.compact !== 'function') return '当前宿主跳过可选压缩。';
+  void Promise.resolve()
+    .then(() => ctx.session.compact({ sessionID }))
+    .catch((error) => console.log(`[loom] 可选压缩请求失败：${error?.message || error}`));
+  return '将尝试请求宿主原生压缩，可直接处理当前阶段。';
+}
+
+function registerStageCompactionTool(ctx, advances, continuation) {
   if (typeof ctx?.tool?.transform !== 'function') return Promise.resolve();
   return Promise.resolve()
     .then(() => ctx.tool.transform((editor) => {
     editor.add({
       name: STAGE_COMPACTION_TOOL,
-      description: '请求 OpenCode 对当前会话做原生压缩，供已结束的 loom 阶段过门禁。成功只表示请求已受理，压缩尚未发生。调用后必须立刻结束本回合，禁止设置 compression_confirmed，禁止再调用 loom_advance_pipeline。插件见到 session.compaction.ended 后才会推进并继续下一阶段。',
+      description: 'OpenCode 可选组合入口。通过现有阶段门禁并推进一次后，尽力请求原生压缩。压缩独立于阶段推进和后续接续。对同一阶段选择此工具或 loom_advance_pipeline，按返回的当前阶段继续。',
       input: {
         type: 'object',
         properties: {
@@ -191,70 +195,30 @@ function registerStageCompactionTool(ctx, pending) {
       },
       execute: async (input, context) => {
         const sessionID = context?.sessionID;
-        if (!sessionID) {
-          return compactionContent('宿主没有提供 sessionID，不能请求原生压缩，也不要伪造 compression_confirmed。');
-        }
-        if (pending.has(sessionID)) {
-          return compactionContent(`本会话的阶段压缩已请求，压缩尚未完成。立刻结束本回合，不要调用 loom_advance_pipeline，不要把 compression_confirmed 设为真。`);
-        }
-        let projectRoot;
+        if (!sessionID) return compactionContent('宿主没有提供 sessionID，请使用普通流水线推进入口。');
+        if (advances.has(sessionID)) return compactionContent('本会话正在推进阶段，请读取推进结果后继续。');
+        const operation = { cancelled: false };
+        advances.set(sessionID, operation);
         try {
-          projectRoot = await projectRootFor(ctx, context, sessionID);
+          const gate = await prepareStageAdvance(ctx, input, context, sessionID, continuation);
+          const advance = await advanceClosedStage(gate, operation);
+          if (!advance.ok) return compactionContent(`阶段未推进：${advance.error}`);
+          const result = advance.retry
+            ? `流水线已从 ${advance.from} 回流到 ${advance.to}。回流原因：${advance.reason}`
+            : `流水线已从 ${advance.from} 推进到 ${advance.to}。`;
+          const compaction = operation.cancelled ? '' : requestOptionalCompaction(ctx, sessionID);
+          return compactionContent(`${result}${compaction}`);
         } catch (err) {
-          return compactionContent(`无法读取会话目录，未请求压缩：${err?.message || err}`);
+          return compactionContent(`阶段推进遇到错误：${err?.message || err}`);
+        } finally {
+          advances.delete(sessionID);
         }
-        if (!projectRoot) {
-          return compactionContent('无法解析会话目录，未请求压缩，也不要伪造 compression_confirmed。');
-        }
-        let gate;
-        try {
-          gate = inspectClosedStageCompression(projectRoot, input?.spec_dir);
-        } catch (err) {
-          return compactionContent(`不能请求压缩：${err?.message || err}`);
-        }
-        if (!gate.ok) return compactionContent(gate.message);
-        if (typeof ctx.session?.compact !== 'function') {
-          return compactionContent('当前宿主没有 session.compact，不能请求原生压缩。不要伪造 compression_confirmed。');
-        }
-        let admitted;
-        try {
-          admitted = await ctx.session.compact({ sessionID });
-        } catch (err) {
-          return compactionContent(`宿主压缩请求失败：${err?.message || err}。没有推进阶段，不要伪造 compression_confirmed。`);
-        }
-        pending.set(sessionID, {
-          sessionID,
-          projectRoot: gate.projectRoot,
-          specDir: gate.specDir,
-          stage: gate.stage,
-          requestedAt: Date.now(),
-          compactID: admitted?.id || admitted?.data?.id || null,
-        });
-        return compactionContent(acceptedCompactionText(gate.stage));
       },
     });
     }))
     .catch((err) => {
       console.log(`[loom] stage compaction tool skipped: ${err?.message || err}`);
     });
-}
-
-async function onCompactionEvent(ctx, event, pending) {
-  const data = event?.data || event?.properties || {};
-  const record = data.sessionID ? pending.get(data.sessionID) : null;
-  const kind = classifyCompactionEvent(event, record);
-  if (kind === 'ignore' || !record) return;
-  pending.delete(record.sessionID);
-  try {
-    if (kind === 'fail') {
-      await say(ctx, record.sessionID, failureText(record, event));
-      return;
-    }
-    const advance = await advanceWitnessedStage(record);
-    await say(ctx, record.sessionID, continuationText(record, advance));
-  } catch (err) {
-    await say(ctx, record.sessionID, `宿主压缩事件已收到，但后续推进失败：${err?.message || err}。不要伪造 compression_confirmed。`);
-  }
 }
 
 async function onSessionEvent(ctx, raw, checkedSessions) {
@@ -282,25 +246,51 @@ const plugin = {
     syncPackage(packageDirFrom(ctx), log);
 
     const checkedSessions = new Set();
-    const pendingCompaction = new Map();
+    const stageAdvances = new Map();
     const controller = new AbortController();
-    await registerStageCompactionTool(ctx, pendingCompaction);
+    const cancelStageAdvance = (sessionID) => {
+      const operation = stageAdvances.get(sessionID);
+      if (operation) operation.cancelled = true;
+    };
+    const continuation = createContinuationControl(ctx, projectRootFor, cancelStageAdvance);
+    await registerStageCompactionTool(ctx, stageAdvances, continuation);
+    try {
+      await continuation.register();
+    } catch (err) {
+      console.log(`[loom] 接续工具注册失败：${err?.message || err}`);
+    }
 
     if (typeof ctx?.event?.subscribe === 'function') {
       void (async () => {
         try {
           for await (const raw of ctx.event.subscribe({ signal: controller.signal })) {
             await onSessionEvent(ctx, raw, checkedSessions);
-            const { event } = unwrapEvent(raw);
-            await onCompactionEvent(ctx, event, pendingCompaction);
+            const { event, directory } = unwrapEvent(raw);
+            if (directory && ctx.location?.directory && resolve(directory) !== resolve(ctx.location.directory)) continue;
+            try {
+              if (event?.type === 'session.execution.interrupted' || event?.type === 'session.execution.failed') {
+                cancelStageAdvance(extractSessionId(event));
+              }
+              await continuation.onEvent(event, directory);
+            } catch (err) {
+              console.log(`[loom] 会话接续检查失败：${err?.message || err}`);
+            }
           }
         } catch (err) {
           if (controller.signal.aborted || err?.name === 'AbortError') return;
+          console.log(`[loom] 事件订阅中断，自动接续已停止：${err?.message || err}`);
+        } finally {
+          continuation.close();
+          for (const sessionID of stageAdvances.keys()) cancelStageAdvance(sessionID);
         }
       })();
     }
 
-    return () => controller.abort();
+    return () => {
+      continuation.close();
+      for (const sessionID of stageAdvances.keys()) cancelStageAdvance(sessionID);
+      controller.abort();
+    };
   },
 };
 

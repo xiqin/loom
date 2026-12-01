@@ -1,7 +1,7 @@
 ---
 name: loom-using-git-worktrees
 description: >
-  Create an isolated git branch/worktree before coding begins. Verifies baseline tests pass.
+  Create an isolated git worktree under the project's .worktree/ before coding begins. Verifies baseline tests pass.
   Use when: starting implementation work that should be isolated from the current branch or workspace.
 when_to_use: Create or verify an isolated branch/worktree before implementation begins.
 argument-hint: <spec_dir or branch name>
@@ -12,7 +12,7 @@ user-invocable: true
 
 ## 核心原则
 
-**检测现有隔离 → 原生工具优先 → git worktree 作为兜底。**
+**检测现有隔离 → 只在当前项目的 `.worktree/` 下创建。禁止使用会落到项目外的宿主工作区工具。**
 
 ## Step 0：检测是否已在隔离环境
 
@@ -44,13 +44,18 @@ git status
 
 ### Step 2：创建隔离工作空间
 
-**优先使用平台原生工具：**
+在**主工作区根目录**用 git 创建，路径必须是项目内的 `.worktree/`：
 
-- 优先使用 AI 工具的工作空间管理功能
-- 其他平台：检查是否有 `WorktreeCreate` 类工具
-- 兜底：手动 `git worktree add`
+```bash
+git rev-parse --show-toplevel
+git worktree add .worktree/<date>-<feature-name> -b feature/<date>-<feature-name>
+```
 
-**目录安全：** 创建前确认 worktree 目录在 `.gitignore` 中，防止意外提交。
+结果目录是 `<项目根>/.worktree/<date>-<feature-name>`。命令要在主工作区执行，不要在已有 worktree 里再创建。
+
+**目录安全：** 创建前确认 `.worktree/` 已在 `.gitignore` 中。没有则先补上，避免把工作区提交进仓库。
+
+**禁止**使用宿主原生工作区工具来创建，包括 OpenCode 的 `worktree_create`、其他平台的 `WorktreeCreate`，以及用户临时目录或服务数据目录。这些工具的默认落点不在项目 `.worktree/` 下。创建之后如果要把当前会话切进新工作区，只移动会话目录，不要再调用会另建工作区的工具。
 
 分支命名规范：
 
@@ -62,11 +67,6 @@ feature/<date>-<feature-name>
 
 - `feature/2026-04-26-passport-list`
 - `feature/2026-04-26-user-auth`
-
-```bash
-# 兜底方案（原生工具不可用时）
-git worktree add .worktree/<date>-<feature-name> -b feature/<date>-<feature-name>
-```
 
 ### Step 3：安装依赖并验证基线
 
@@ -112,7 +112,7 @@ git branch --show-current
 没有明确用户同意，永远不要在 main/master 分支上开始实现。
 <!-- /loom:generate:rule:no-main-branch -->
 - **禁止创建嵌套 worktree**（worktree 中再建 worktree）
-- **只清理自己创建的 worktree**（验证路径在 superpower 管理目录下）
+- **只清理自己创建、且位于当前项目 `.worktree/` 下的 worktree**
 - 目录创建前必须确认 `.gitignore` 规则
 
 ## 完成条件

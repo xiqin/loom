@@ -1,47 +1,19 @@
 # [功能名称] 实现计划
 
-**目标：** [一句话描述构建什么]
+[一句话说明这次交付的结果。] 需求与范围见 [spec.md](spec.md)。
 
-**架构：** [关于方法的 2-3 句话]
+## Task 执行顺序与依赖关系
 
-**技术栈：** [关键技术/库]
+- [T1 任务名称](tasks/T1.md)。无前置任务。[一句话说明可交付的结果。]
+- [T2 任务名称](tasks/T2.md)。T1 完成后启动。[一句话说明可交付的结果。]
 
----
+## 关键决定
 
-## Task 概览
+- [影响实施的技术选择、接口约束或变更顺序，以及原因。]
 
-| Task | 名称 | 层级 | 复杂度 | 依赖 | Requirements | Behaviors | 文件 |
-| ---- | ---- | ---- | ------ | ---- | ------------ | --------- | ---- |
-| T1 | <功能点名称> | <层级> | 简单 | 无 | REQ-001 | REQ-001-B01 | `tasks/T1.md` |
-| T2 | <功能点名称> | <层级> | 中等 | T1 | REQ-002 | REQ-002-B01 | `tasks/T2.md` |
+## 主要验证
 
-## 依赖关系
+- [交付前要确认的关键结果，以及检查方式或对应任务。]
+- [需要保留的既有行为，以及检查方式或对应任务。]
 
-T1 → T2
-
-## Traceability 初始映射
-
-planning 阶段必须基于 `requirements.json` 生成同目录 `traceability.json`，覆盖每个 `REQ-xxx` 及其 `behaviors`。
-
-```json
-{
-  "requirements": {
-    "REQ-001": {
-      "tasks": ["T1"],
-      "tests": [],
-      "evidence": [],
-      "behaviors": {
-        "REQ-001-B01": {
-          "tasks": ["T1"],
-          "tests": [],
-          "evidence": []
-        }
-      }
-    }
-  }
-}
-```
-
-- `tasks` 在 planning 阶段必须填写真实 task ID。
-- `tests` 与 `evidence` 可先为空，由 executing 阶段补齐。
-- 不允许遗漏 `requirements.json` 中的任一 behavior。
+需求和 `behaviors` 见 [requirements.json](requirements.json)，对应任务、测试和证据见 [traceability.json](traceability.json)。

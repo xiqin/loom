@@ -90,7 +90,7 @@ export function checkGuidance(root) {
       '.loom/rules/constitution.md',
       'requirements.json',
       'traceability.json',
-      'compression_confirmed',
+      '阶段压缩可选',
     ]) {
       if (!entry.includes(token))
         errors.push(`Persistent entry lost required index/constraint: ${token}`);
@@ -103,7 +103,7 @@ export function checkGuidance(root) {
       'baseline',
       'mapped',
       'human-approval',
-      'compression-confirmed',
+      '阶段压缩可选',
       'actor',
     ]) {
       if (!guide.includes(token)) errors.push(`Workflow guide lost required constraint: ${token}`);

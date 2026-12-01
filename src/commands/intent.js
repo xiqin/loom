@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { buildImplementationPacket, generateImplementationPacket, validateImplementationPacket } from '../core/implementation-packets.js';
 import { generateRequirementsFile, validateRequirementsFile } from '../core/requirements.js';
 import { captureRequirementSource, compareRequirementIntents, resolveIntentDirectory } from '../core/requirement-intent.js';
+
+function taskPacket(specDir, { task, freeze, check, force }) {
+  if (freeze && check) throw new Error('Choose either --freeze or --check');
+  if (force && !freeze) throw new Error('--force requires --freeze');
+  if (check) return validateImplementationPacket(specDir, task);
+  if (freeze) return generateImplementationPacket(specDir, task, { force });
+  return buildImplementationPacket(specDir, task);
+}
 
 export default function intentCommand(action, options) {
   const projectRoot = resolve(options.cwd || process.cwd());
@@ -26,7 +35,8 @@ export default function intentCommand(action, options) {
       const checked = validateRequirementsFile(specDir, errors, { required: true, intentReady: !options.draft });
       if (checked.intent?.schema_version !== 2) throw new Error('Intent checking requires a v2 ledger; legacy requirements have no source assurance');
       result = { ...checked.intent, ok: errors.length === 0, errors };
-      if (!result.ok) process.exitCode = 1;
+    } else if (action === 'packet') {
+      result = taskPacket(specDir, options);
     } else if (action === 'impact') {
       const before = resolveIntentDirectory(projectRoot, options.before);
       result = compareRequirementIntents(
@@ -35,6 +45,7 @@ export default function intentCommand(action, options) {
       );
     } else throw new Error(`Unknown intent action: ${action}`);
     console.log(JSON.stringify(result, null, 2));
+    if (result.ok === false) process.exitCode = 1;
     return result;
   } catch (error) {
     console.error(`Intent ${action} failed: ${error.message}`);

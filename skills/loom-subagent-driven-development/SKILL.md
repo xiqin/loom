@@ -28,6 +28,27 @@ user-invocable: true
 - git worktree 已创建（或明确不需要隔离分支）。
 - 用户确认 plan 后进入执行阶段。
 
+从 spec 所属项目核对已冻结的实现包（`loom intent packet --spec-dir <specDir> --task T1 --check`）。
+有冻结包时，按其中已批准的验收预期和回归判据执行；判据变化先核对用户批准的需求和计划，再更新实现包。
+
+### 执行接续
+
+按当前阶段与 handoff 持续推进已批准范围内的可执行工作，直至完成、遇到真实阻塞、
+等待审批或用户取消。Loom 不设接续次数、回合数或配额上限，同一范围无须重复确认。
+局部验证通过后仍需完成当前阶段的全部工作。
+
+在提供 `loom_manage_continuation` 的 OpenCode 会话中，用户批准计划后先以
+`{"action":"bind","spec_dir":"当前 specDir"}` 将当前会话绑定到该任务。
+正常结束回合后，插件检查流水线是否仍未完成，并接续执行剩余已批准的工作。
+
+个别任务受阻时继续独立且就绪的任务；遇到阶段级阻塞、当前阶段无可执行项、等待授权或用户暂停时，先调用
+`{"action":"pause","reason":"具体原因"}`，再向用户说明。
+新用户输入、宿主错误或取消会暂停；核对真实授权并解决阻塞后，才可显式
+`{"action":"resume","spec_dir":"当前 specDir"}`。状态可用 `status` 查询。
+此工具只管理当前会话与任务的接续，人工 gate 和完成状态仍走正常流水线入口。
+其他宿主按其实际可用的接续能力执行。宿主没有自动接续能力时，在当前回合继续可执行工作，
+并保存 handoff 供后续回合恢复。
+
 ## 产物根目录
 
 本阶段的 `specDir` 是 `specs/<date+feature>/`。所有阶段产物都必须写入该目录内；禁止在项目根目录写 `test-report.md`、`traceability.json`、`progress.md`、`task-states/`、`handoffs/` 或复制 `plan.md`、`tasks/`。
@@ -51,7 +72,7 @@ user-invocable: true
 ```yaml
 # 全局默认（workflow.yaml defaults 区块）
 max_retries: 3          # 单个 task 的最大修复重试次数
-timeout_minutes: 30     # 单个 subagent 的超时时间（分钟）
+timeout_minutes: 60     # 单个隔离 subagent 的超时时间（分钟）
 ```
 
 **每个 task 独立计算重试次数**，不跨 task 累计。
@@ -239,4 +260,4 @@ planning 阶段只负责把 `requirements.json` 中的 REQ 与 behaviors 映射�
 
 ## 完成条件
 
-全部 task、所需真实审查和测试报告通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。报告区分本地自审、独立审查和外部可信收据；不能把同一执行者换角色名当作独立证据。OpenCode 调用 `loom_compact_closed_stage` 并立刻结束本回合；工具返回不等于已压缩，插件只在 `session.compaction.ended` 之后推进。其他宿主实际执行原生压缩后，才以 compression_confirmed 确认。宿主不支持时保存 handoff 并报告门禁限制，不伪造 compression_confirmed。
+全部 task、所需真实审查和测试报告通过，`traceability.json` 中每个 `behavior_ids` 对应 behavior 都有真实 `tests` 与 `evidence` 引用，并完成 `specs/<date+feature>/handoffs/executing.json`。报告区分本地自审、独立审查和外部可信收据；不能把同一执行者换角色名当作独立证据。按正常门禁推进。OpenCode 可选择 `loom_compact_closed_stage` 代替普通推进，由插件先推进再尽力请求压缩，无需等待压缩。

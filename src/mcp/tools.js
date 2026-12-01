@@ -14,7 +14,7 @@ import { HANDOFF_STATUSES, PipelineStateStore, scanAllSpecs } from '../core/stat
 import { MemoryStore } from '../core/memory-store.js';
 import { SpecLock } from '../core/lock.js';
 import { resolvePipelineDir } from '../core/spec-dir.js';
-import { COMPRESSION_GATE_HINT, STAGE_COMPACTION_TOOL } from '../core/compression-guidance.js';
+import { OPTIONAL_COMPACTION_GUIDANCE } from '../core/compression-guidance.js';
 import { loadContextIndex, DOC_KEYS } from '../core/context-index.js';
 import { SkillLoader } from '../core/skill-loader.js';
 import { PipelineSelector } from '../core/pipeline-selector.js';
@@ -209,12 +209,12 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'loom_advance_pipeline',
     group: 'pipeline',
-    description: 'Advance the pipeline to the next stage after the caller has compressed the closed-stage raw context. Validates artifacts before advancing. Returns error if preconditions not met.',
+    description: 'Advance the pipeline after validating the current stage and next-stage preconditions. Context compaction is optional.',
     inputSchema: {
       type: 'object',
       properties: {
         spec_dir: { type: 'string', description: 'Path to spec directory (optional if attached)' },
-        compression_confirmed: { type: 'boolean', description: 'Set true only after the host has actually compacted the closed stage. On OpenCode call loom_compact_closed_stage and end the turn instead of setting this yourself; the plugin advances after session.compaction.ended.' },
+        compression_confirmed: { type: 'boolean', description: 'Deprecated compatibility flag. Advancing does not require context compaction.' },
         worktree_root: { type: 'string', description: 'Optional Git worktree root used only to resolve test and evidence references.' }
       }
     }
@@ -265,7 +265,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'loom_stage_checkpoint',
     group: 'pipeline',
-    description: 'Compact stage checkpoint: write a stage handoff, refresh progress.md, and return a compact context. This call does not advance and does not compact. On OpenCode call loom_compact_closed_stage and end the turn; its result is not compaction. Other hosts compact first, then call loom_advance_pipeline with compression_confirmed=true.',
+    description: 'Write a stage handoff, refresh progress.md, and return a compact context. Then use loom_advance_pipeline, or use the optional OpenCode tool loom_compact_closed_stage to advance and request context compaction in one call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -275,7 +275,7 @@ export const TOOL_DEFINITIONS = [
         summary: { type: 'string', description: 'Short handoff summary' },
         artifacts: { type: 'array', items: { type: 'string' }, description: 'Artifact paths to show in progress.md' },
         data: { type: 'object', description: 'Additional JSON fields to merge into the handoff' },
-        advance: { type: 'boolean', description: 'Deprecated. Does not advance. On OpenCode call loom_compact_closed_stage and end the turn; that result is not compression. Other hosts compact, then call loom_advance_pipeline with compression_confirmed=true.' },
+        advance: { type: 'boolean', description: 'Deprecated. Use loom_advance_pipeline separately to advance.' },
         context_detail: { type: 'string', enum: ['summary', 'full'], description: 'summary/default returns compact context; full returns the engine context' },
         handoff_limit: { type: 'number', description: 'Max handoff summaries in returned context (default 5)' }
       },
@@ -961,7 +961,7 @@ export async function executeToolCall(toolName, args, sessionStore, sessionId) {
     case 'loom_advance_pipeline': {
       if (!specDir) return { error: 'No spec_dir' };
       const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs, { worktreeRoot: args.worktree_root || null }).advance({ compressionConfirmed: args.compression_confirmed === true }));
+      return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs, { worktreeRoot: args.worktree_root || null }).advance());
     }
 
     case 'loom_approve_gate': {
@@ -1005,7 +1005,8 @@ export async function executeToolCall(toolName, args, sessionStore, sessionId) {
             ok: true,
             path: `handoffs/${args.stage}.json`,
             handoff: compactHandoff(store.readHandoff(args.stage)),
-            next_required_action: 'compress closed-stage raw context before advancing or starting the next stage'
+            next_required_action: 'call loom_advance_pipeline when the stage gates are satisfied',
+            compression_guidance: OPTIONAL_COMPACTION_GUIDANCE
           };
         }
         store.writeHandoff(args.task_id, payload);
@@ -1043,9 +1044,8 @@ export async function executeToolCall(toolName, args, sessionStore, sessionId) {
           ? {
               ok: false,
               skipped: true,
-              compression_required: true,
-              required_action: 'compress_closed_stage_context',
-              hint: COMPRESSION_GATE_HINT,
+              required_action: 'loom_advance_pipeline',
+              hint: OPTIONAL_COMPACTION_GUIDANCE,
             }
           : { ok: true, skipped: true };
         const ctx = engine.getStageContext();
@@ -1059,7 +1059,6 @@ export async function executeToolCall(toolName, args, sessionStore, sessionId) {
           ctx.forbidden_actions = [
             'Do not skip the current stage skill',
             'Do not advance without producing required outputs',
-            `Do not start the next stage before host compaction. On OpenCode call ${STAGE_COMPACTION_TOOL} and end the turn`,
           ];
         }
 
@@ -1076,7 +1075,8 @@ export async function executeToolCall(toolName, args, sessionStore, sessionId) {
           context: ctx
             ? (args.context_detail === 'full' ? { ...ctx, detail: 'full' } : summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit }))
             : null,
-          next_required_action: `调用 ${STAGE_COMPACTION_TOOL} 后结束本回合；其他宿主压缩后调用 loom_advance_pipeline 并传 compression_confirmed=true`
+          next_required_action: '门禁通过后调用 loom_advance_pipeline 推进',
+          compression_guidance: OPTIONAL_COMPACTION_GUIDANCE
         };
       });
     }

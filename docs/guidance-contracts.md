@@ -51,12 +51,11 @@ Use actual exposed tools, with real CLI/source fallback when unavailable.
 The current index CLI delegates to CodeGraph only; other graph declarations
 are not automatically implemented by that command.
 
-Native compaction must actually happen before claiming compression_confirmed.
-On OpenCode, `loom_compact_closed_stage` only admits the request. The tool result is not compaction, and the same turn must not set compression_confirmed; the plugin advances only after `session.compaction.ended`.
-When a host lacks it, preserve a compact handoff and explain the limitation;
-an active workflow requiring that unavailable operation remains blocked until
-an explicit supported host/workflow migration is chosen. The framework does
-not pretend that a handoff is native compaction.
+Native compaction is an optional context optimization. After saving the stage
+handoff, use the normal advance operation. On OpenCode, `loom_compact_closed_stage`
+is an alternative advance operation that applies the same stage checks and then
+requests native compaction when available. Continue from the resulting pipeline
+state without waiting for a compaction event.
 
 Model-routing tiers remain uncalibrated heuristics. Task/file counts alone do
 not require isolated agents or establish cost/quality benefits. Default local

@@ -87,19 +87,15 @@ describe('QA 流水线 — 声明式产物门禁（#2#3#5 验证）', () => {
     expect(r.error).toMatch(/handoffs\/qa-analysis\.json/);
   });
 
-  it('qa-plan.md 落地后推进到 qa-design', () => {
+  it('qa-plan.md 和 handoff 落地后直接推进到 qa-design', () => {
     write('qa-plan.md', '# QA 测试矩阵\n内容完整');
     handoff('qa-analysis');
     const r = engine.advance();
-    expect(r.ok).toBe(false);
-    expect(r.compression_required).toBe(true);
-
-    const confirmed = engine.advance({ compressionConfirmed: true });
-    expect(confirmed.ok).toBe(true);
-    expect(confirmed.to).toBe('qa-design');
+    expect(r.ok).toBe(true);
+    expect(r.to).toBe('qa-design');
   });
 
-  it('压缩确认后 qa-plan.md 落地推进到 qa-design', () => {
+  it('仍接受旧调用方的 compressionConfirmed 选项', () => {
     write('qa-plan.md', '# QA 测试矩阵\n内容完整');
     handoff('qa-analysis');
     const r = engine.advance({ compressionConfirmed: true });

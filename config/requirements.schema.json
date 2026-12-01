@@ -189,6 +189,7 @@
         "strategy": { "type": "string", "minLength": 1 },
         "inputs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         "expected": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "regression_expected": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "coverage_target": { "type": "string" }
       }
     }

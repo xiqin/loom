@@ -22,7 +22,7 @@
 defaults:
   pipeline_type: feature # 未指定时的默认流水线
   max_retries: 3 # subagent 全局最大重试次数（可被 step 覆盖）
-  timeout_minutes: 30 # 单个 step 超时时间（分钟）
+  timeout_minutes: 60 # 单个隔离 subagent 的超时时间（分钟）
 
 reporting:
   on_complete:
@@ -88,7 +88,7 @@ pipelines:
         next: executing
         requires: [spec.md, requirements.json, plan.md, traceability.json]
         outputs: []
-        description: "创建隔离 feature 分支"
+        description: "在项目 .worktree/ 下创建隔离 feature 分支"
 
       - id: executing
         skill: loom-subagent-driven-development
@@ -143,7 +143,7 @@ pipelines:
         skill: loom-index-update
         requires: [verify-report.md]
         outputs: []
-        description: "图后端同步与结构化记忆更新，流水线结束"
+        description: "同步图后端及结构化记忆，核对最终候选的当前验证收据后结束"
 
   # Bug 修复 — 跳过头脑风暴和隔离分支
   bugfix:
@@ -205,7 +205,7 @@ pipelines:
         skill: loom-index-update
         requires: [verify-report.md]
         outputs: []
-        description: "图后端同步与结构化记忆更新，流水线结束"
+        description: "同步图后端及结构化记忆，核对最终候选的当前验证收据后结束"
 
   # 紧急热修复 — 最小步骤，直接执行
   hotfix:
@@ -327,7 +327,7 @@ pipelines:
         skill: loom-index-update
         requires: [verify-report.md]
         outputs: []
-        description: "同步图后端（重构后模块结构可能变化）"
+        description: "同步图后端并核对重构最终候选的当前验证收据"
 
   # PM 需求到 HTML 原型 — 跳过所有工程步骤，直出可交互原型
   pm-prototype:
@@ -470,7 +470,7 @@ step_catalog:
     skill: loom-using-git-worktrees
     requires: [plan.md, traceability.json]
     outputs: []
-    description: "创建隔离 feature 分支"
+    description: "在项目 .worktree/ 下创建隔离 feature 分支"
     skip_when: "已在 worktree 内 / 用户偏好直接改"
 
   executing:
@@ -506,7 +506,7 @@ step_catalog:
     skill: loom-index-update
     requires: [verify-report.md]
     outputs: []
-    description: "图后端同步与结构化记忆更新"
+    description: "同步图后端及结构化记忆，已走代码审查的任务收尾时核对最终候选的验证收据"
     skip_when: "图后端未启用 + 无记忆更新"
 
   code-review-request:

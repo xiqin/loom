@@ -95,7 +95,7 @@ program
   .option('--cwd <path>', 'Project root')
   .option('--worktree-root <path>', 'Additional worktree root for test/evidence references')
   .option('--advance', 'Advance to next stage')
-  .option('--compression-confirmed', 'Confirm closed-stage raw context was compressed before advancing')
+  .option('--compression-confirmed', 'Deprecated compatibility flag. Advancing does not require context compression.')
   .option('--approve', 'Approve human-approval gate')
   .option('--approve-pipeline', '读取 pipeline-plan.md 并初始化为 dynamic_steps')
   .option('--fail <reason>', 'Mark current stage as failed')
@@ -396,6 +396,19 @@ intentCmd.command('check')
   .action(async options => {
     const { default: intentCommand } = await import('./commands/intent.js');
     intentCommand('check', options);
+  });
+
+intentCmd.command('packet')
+  .description('Preview, freeze, or check the approved acceptance inputs for one task')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .requiredOption('--task <id>', 'Task ID, for example T1')
+  .option('--cwd <path>', 'Project root')
+  .option('--freeze', 'Write a new frozen implementation packet')
+  .option('--check', 'Check a frozen packet against the current inputs')
+  .option('--force', 'Replace an existing packet when used with --freeze')
+  .action(async (options) => {
+    const { default: intentCommand } = await import('./commands/intent.js');
+    intentCommand('packet', options);
   });
 
 intentCmd.command('impact')

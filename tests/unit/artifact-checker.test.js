@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -7,9 +7,25 @@ import {
   parseVerdict, isReportPassing, validateReportEvidence,
   checkStageOutputs, inferStageFromArtifacts
 } from '../../src/core/artifact-checker.js';
+import { git, verificationProject } from '../helpers/verification-project.js';
 
-function tmp() { return mkdtempSync(join(tmpdir(), 'loom-artifact-')); }
+const roots = [];
+function tmp() {
+  const dir = mkdtempSync(join(tmpdir(), 'loom-artifact-'));
+  roots.push(dir);
+  return dir;
+}
 const write = (dir, file, content) => writeFileSync(join(dir, file), content, 'utf-8');
+const hashOf = content => createHash('sha256').update(content).digest('hex');
+function legacyReport(dir) {
+  const log = 'tests passed\n';
+  write(dir, 'test.log', log);
+  return `verdict: PASS\nevidence-command: npm test\nevidence-exit-code: 0\nevidence-file: test.log\nevidence-sha256: ${hashOf(log)}`;
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 describe('parseVerdict', () => {
   it('reads explicit verdict line', () => {
@@ -40,6 +56,102 @@ describe('evidence receipts', () => {
     expect(isReportPassing(dir, 'test-report.md', { requireEvidence: true })).toBe(true);
     write(dir, 'evidence/test.log', 'changed');
     expect(isReportPassing(dir, 'test-report.md', { requireEvidence: true })).toBe(false);
+  });
+
+  it('保留旧格式缺失字段的错误顺序和返回结构', () => {
+    expect(validateReportEvidence(tmp(), '', { requireRunner: true })).toEqual({
+      ok: false,
+      errors: [
+        'Trusted runner evidence requires evidence-receipt',
+        'missing evidence-command',
+        'evidence-exit-code must be 0',
+        'missing evidence-file',
+        'invalid evidence-sha256'
+      ],
+      command: undefined, exitCode: undefined, evidenceFile: undefined, actualHash: null
+    });
+  });
+
+  it('外部公钥也必须使用收据，不能降级为旧格式', () => {
+    const dir = tmp();
+    expect(validateReportEvidence(dir, legacyReport(dir), { trustedPublicKey: 'key' }).errors)
+      .toEqual(['Trusted runner evidence requires evidence-receipt']);
+  });
+
+  it('兼容项目符号、反引号和大写日志哈希', () => {
+    const dir = tmp();
+    const report = legacyReport(dir).split('\n').map(line => {
+      const [name, value] = line.split(': ');
+      return `- ${name}: \`${name === 'evidence-sha256' ? value.toUpperCase() : value}\``;
+    }).join('\n');
+    expect(validateReportEvidence(dir, report)).toEqual({
+      ok: true, errors: [], command: 'npm test', exitCode: '0', evidenceFile: 'test.log', actualHash: hashOf('tests passed\n')
+    });
+  });
+
+  it.each(['../outside.log', 'absolute'])('拒绝日志越界：%s', path => {
+    const dir = tmp();
+    const report = legacyReport(dir).replace('evidence-file: test.log', `evidence-file: ${path === 'absolute' ? join(dir, 'test.log') : path}`);
+    expect(validateReportEvidence(dir, report)).toMatchObject({
+      ok: false, errors: ['evidence-file escapes spec directory'], actualHash: null
+    });
+  });
+
+  it('缺失日志返回错误，不抛出异常', () => {
+    const dir = tmp();
+    const report = legacyReport(dir);
+    rmSync(join(dir, 'test.log'));
+    expect(validateReportEvidence(dir, report)).toMatchObject({
+      ok: false, errors: ['evidence-file missing or unreadable'], actualHash: null
+    });
+  });
+
+  it('哈希格式无效时仍检查真实日志，并保留诊断顺序', () => {
+    const dir = tmp();
+    const report = legacyReport(dir).replace(/evidence-sha256:.+/, 'evidence-sha256: invalid');
+    expect(validateReportEvidence(dir, report)).toMatchObject({
+      ok: false, errors: ['invalid evidence-sha256', 'evidence-sha256 mismatch'], actualHash: hashOf('tests passed\n')
+    });
+  });
+
+  it.each(['../outside.json', 'absolute', 'missing.json'])('收据读取失败不降级为旧格式：%s', path => {
+    const dir = tmp();
+    const receiptPath = path === 'absolute' ? join(dir, 'receipt.json') : path;
+    const result = validateReportEvidence(dir, `${legacyReport(dir)}\nevidence-receipt: ${receiptPath}`);
+    expect(result).toMatchObject({ ok: false, authenticated: false, versionBound: false });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain('Cannot validate evidence-receipt:');
+    if (path !== 'missing.json') expect(result.errors[0]).toContain('escapes spec directory');
+    expect(result).not.toHaveProperty('actualHash');
+  });
+
+  it('非 Git 项目保持旧格式兼容', () => {
+    const dir = tmp();
+    expect(validateReportEvidence(dir, legacyReport(dir), { requireVersionBinding: true, projectRoot: dir }).ok).toBe(true);
+  });
+
+  it.each(['projectRoot', 'worktreeRoot'])('真实 Git 绑定接受正确版本并拒绝源码变化：%s', rootOption => {
+    const p = verificationProject();
+    roots.push(p.root);
+    const report = `${legacyReport(p.specDir)}\nevidence-git-tree: ${git(p.root, 'log', '-1', '--format=%T')}\nevidence-diff-sha256: ${hashOf('')}`;
+    const options = { requireVersionBinding: true, [rootOption]: p.root };
+    expect(validateReportEvidence(p.specDir, report, options).ok).toBe(true);
+    write(p.specDir, 'spec.md', '产物变化不属于源码差异');
+    expect(validateReportEvidence(p.specDir, report, options).ok).toBe(true);
+    write(p.root, 'source.js', 'export const value = 2;\n');
+    expect(validateReportEvidence(p.specDir, report, options).errors).toEqual(['evidence-diff-sha256 mismatch']);
+  });
+
+  it('Git 绑定缺失字段和日志错误保持稳定顺序', () => {
+    const p = verificationProject();
+    roots.push(p.root);
+    const report = legacyReport(p.specDir);
+    write(p.specDir, 'test.log', 'changed');
+    expect(validateReportEvidence(p.specDir, report, { requireVersionBinding: true, projectRoot: p.root }).errors)
+      .toEqual([
+        'missing evidence-git-tree', 'invalid evidence-diff-sha256',
+        'evidence-git-tree mismatch', 'evidence-diff-sha256 mismatch', 'evidence-sha256 mismatch'
+      ]);
   });
 });
 
@@ -104,6 +216,13 @@ describe('checkStageOutputs placeholders', () => {
 });
 
 describe('inferStageFromArtifacts', () => {
+  it('任务状态路径不可读为目录时，继续按已有产物推断', () => {
+    const dir = tmp();
+    write(dir, 'task-states', '不是目录');
+    write(dir, 'plan.md', '已有计划');
+    expect(inferStageFromArtifacts(dir)).toBe('analyze-artifacts');
+  });
+
   it('returns executing when task-states dir is non-empty', () => {
     const dir = tmp();
     write(dir, 'spec.md', 'x'); write(dir, 'plan.md', 'x');

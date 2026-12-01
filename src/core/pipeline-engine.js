@@ -11,7 +11,7 @@
  *   4. 提供给 MCP Server 调用的 API
  */
 
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { PipelineStateStore } from './state-store.js';
 import { SpecLock } from './lock.js';
@@ -38,7 +38,8 @@ import {
   isReportPassing,
   inferStageFromArtifacts
 } from './artifact-checker.js';
-import { COMPRESSION_GATE_HINT } from './compression-guidance.js';
+import { OPTIONAL_COMPACTION_GUIDANCE } from './compression-guidance.js';
+import { resolveHandoffWorktree, resolveRepositoryWorktree } from './spec-dir.js';
 
 const CONTEXT_PRESERVE = [
   'spec.md',
@@ -333,7 +334,7 @@ const ADVANCE_VALIDATORS = {
   'planning-artifacts': ({ specDir, stage }) => {
     if (stage !== 'planning') return { ok: true };
     const errors = [];
-    const result = validateTraceabilityFile(specDir, errors, { required: true, requireEvidence: false });
+    validateTraceabilityFile(specDir, errors, { required: true, requireEvidence: false });
     if (errors.length === 0) return { ok: true };
     return {
       ok: false,
@@ -463,6 +464,43 @@ function checkStepEvidence(step, stage, specDir, projectRoot) {
     };
   }
   return { ok: true };
+}
+
+function checkReviewedVerification(steps, state, engine) {
+  if (state.metadata?.completed === true && state.metadata.completed_stage === state.current_stage)
+    return { ok: true };
+  const reviewIndex = steps.findIndex((step) => step.id === 'code-review-response');
+  if (reviewIndex < 0) return { ok: true };
+  const verification = steps.slice(0, reviewIndex).find((step) =>
+    step.id === 'verification' && step.gate_verdict === 'verify-report.md' &&
+    (step.evidence_required === true || step.runner_required === true)
+  );
+  if (!verification) return { ok: true };
+
+  const { projectRoot, specDir, store, worktreeRoot } = engine;
+  try {
+    const declared = resolveHandoffWorktree(projectRoot, store.readHandoff('git-worktree'));
+    const explicit = worktreeRoot ? resolveRepositoryWorktree(projectRoot, worktreeRoot) : null;
+    if (declared && explicit && relative(declared, explicit)) {
+      return { ok: false, error: 'Verification worktree does not match the git-worktree handoff.', hint: '使用 git-worktree 交接中的隔离候选目录验证后再完成。' };
+    }
+    const verificationRoot = declared || explicit || projectRoot;
+    const requireRunner = verification.runner_required === true;
+    if (isReportPassing(specDir, verification.gate_verdict, {
+      requireExecutionReceipt: true,
+      requireRunner,
+      trustedPublicKey: requireRunner ? process.env.LOOM_RECEIPT_PUBLIC_KEY : undefined,
+      expectedStage: 'verification',
+      projectRoot: verificationRoot,
+    })) return { ok: true };
+    return {
+      ok: false,
+      error: 'verify-report.md lacks a passing verification receipt for the final code snapshot.',
+      hint: '使用 loom verify run --cwd <候选工作区> --spec-dir <原规格绝对路径> --stage verification -- <验证命令> 复验最终版本。再刷新引用该报告的过期 handoff。',
+    };
+  } catch (error) {
+    return { ok: false, error: `Cannot check verification for the final code snapshot: ${error.message}` };
+  }
 }
 
 function validatorIdsForStep(step, stage) {
@@ -636,9 +674,10 @@ export class PipelineEngine {
    * 尝试推进到下一阶段
    * @param {{ compressionConfirmed?: boolean, probe?: boolean }} [opts]
    * probe 只复用门禁判断，不写元数据、不完成阶段、不推进。
+   * compressionConfirmed 为旧调用方保留，推进不依赖压缩确认。
    * @returns {{ ok: boolean, from?: string, to?: string, error?: string, missing?: string[] }}
    */
-  advance({ compressionConfirmed = false, probe = false } = {}) {
+  advance({ probe = false } = {}) {
     const state = this.store.read();
     if (!state) return { ok: false, error: 'Pipeline not initialized. Run: loom run --init', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
 
@@ -706,14 +745,6 @@ export class PipelineEngine {
           const readiness = checkIntentReadiness(this.specDir);
           if (!readiness.ok) return readiness;
         }
-        if (this._requiresStageCompression(currentStep, current) && !compressionConfirmed) {
-          return {
-            ...validatorCheck,
-            compression_required: true,
-            required_action: 'compress_closed_stage_context',
-            hint: `${validatorCheck.hint} ${COMPRESSION_GATE_HINT} 压缩完成后回流到 ${validatorCheck.retry_target}。`
-          };
-        }
         if (probe) {
           return { ...validatorCheck, probe: true, retry: true };
         }
@@ -748,29 +779,20 @@ export class PipelineEngine {
     // 当前阶段产物完整后再判断是否有下一步，确保终止阶段也受 outputs/verdict 门禁约束。
     const next = this.nextStep(current);
     if (!next) {
+      const finalEvidence = checkReviewedVerification(steps, state, this);
+      if (!finalEvidence.ok) return finalEvidence;
       if (probe) return { ok: true, probe: true, complete: true, stage: current };
       const completed = this.store.completeCurrentStage({ history: { terminal: true } });
       if (!completed?.alreadyCompleted && current === 'verification') this._recordCompliance(current);
       return { ok: true, complete: true, stage: current, alreadyComplete: completed?.alreadyCompleted === true };
     }
 
-    if (this._requiresStageCompression(currentStep, current) && !compressionConfirmed) {
-      return {
-        ok: false,
-        error: `Stage "${current}" requires context compression before advancing.`,
-        hint: COMPRESSION_GATE_HINT,
-        compression_required: true,
-        required_action: 'compress_closed_stage_context'
-      };
-    }
-
-    if (probe) return { ok: true, probe: true, from: current, to: next.id };
-
     // 检查下一阶段的前置条件（requires 在 next step 声明）
     const preCheck = checkPreconditions(this.specDir, next.requires ?? []);
     if (!preCheck.ok) {
       return { ok: false, error: `Preconditions for "${next.id}" not met: ${preCheck.missing.join(', ')}`, hint: `先完成前置条件中缺少的产物: ${preCheck.missing.join(', ')}` };
     }
+    if (probe) return { ok: true, probe: true, from: current, to: next.id };
 
     // 推进
     this.store.transition(next.id);
@@ -941,9 +963,9 @@ export class PipelineEngine {
       compression_policy: {
         preserve: CONTEXT_PRESERVE,
         compress_after_stage: true,
-        mandatory_before_next_stage: true,
+        mandatory_before_next_stage: false,
         write_stage_handoff: `handoffs/${state.current_stage}.json`,
-        guidance: '阶段结束后必须先写 handoff（自动保存输入/产物指纹），再压缩原始讨论和长日志。handoff 仅作导航，源码、规格和可校验证据优先；下一阶段按 requirement id 与变更路径定向读取。'
+        guidance: `阶段结束后保存所需 handoff，保留输入与产物指纹。${OPTIONAL_COMPACTION_GUIDANCE} 下一阶段按需求编号和变更路径定向读取源码、规格和证据。`
       },
       tasks_summary: {
         total: tasks.length,
@@ -982,10 +1004,6 @@ export class PipelineEngine {
     return map[stage] || stage;
   }
 
-  _requiresStageCompression(step, stage) {
-    return Boolean(step?.outputs?.includes(`handoffs/${stage}.json`));
-  }
-
   _recordCompliance(stage, passed = true, reason = '') {
     try {
       const tracker = new ComplianceTracker(this.projectRoot);
@@ -994,6 +1012,8 @@ export class PipelineEngine {
       } else {
         tracker.record(this.specDir, stage, this._stageToSkill(stage), false, [reason]);
       }
-    } catch {}
+    } catch {
+      // Compliance recording is best effort after the stage has advanced.
+    }
   }
 }

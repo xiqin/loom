@@ -20,7 +20,11 @@ user-invocable: true
 
 - 所有 BLOCKER 和必须修复项已处理
 - 审查者确认通过
-- 下一步：使用 `loom-finishing-a-development-branch` 收尾分支
+- Loom 流水线收尾使用最终候选代码的有效 `verification` 收据。候选或证据有变化时，用
+  `loom verify run --cwd <候选工作区> --spec-dir <原规格绝对路径> --stage verification -- <验证命令>`
+  复验受影响的回归并刷新引用旧报告的过期 handoff。有效收据可以复用。
+- 流水线任务按当前 workflow 推进后续阶段并通过最终完成检查，再收尾分支。独立审查任务可直接使用
+  `loom-finishing-a-development-branch`。
 
 ## 核心原则
 

@@ -100,7 +100,13 @@ export function captureCodeSnapshot(projectRoot, { specDir } = {}) {
       git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
         .toString('utf8')
         .split('\0')
-        .filter((path) => path && !isSpecRuntimeOutput(path, specRelative))
+        // The engine appends to the compliance history as stages advance.
+        .filter(
+          (path) =>
+            path &&
+            path !== '.loom/compliance/history.json' &&
+            !isSpecRuntimeOutput(path, specRelative, { reviewReports: true })
+        )
     ),
   ].sort();
   const files = paths.map((path) => fileEntry(root, path));
