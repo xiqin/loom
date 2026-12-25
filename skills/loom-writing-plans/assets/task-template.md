@@ -9,7 +9,9 @@ requirements: [] # 本 task 覆盖的 spec Requirement ID；不得为空
                  # 例: [REQ-001, REQ-003]
 behavior_ids: [] # 本 task 覆盖的 requirements.json behavior ID；不得为空
                  # 例: [REQ-001-B01, REQ-001-B02]
-complexity: medium  # low | medium | high（影响模型选择策略）
+complexity: medium  # low | medium | high（受复杂度下限约束：owns>2 / depends_on>=2 / behavior_ids>3 / 含UNKNOWN 至少 medium）
+touches_public_api: false  # 可选：触及公开接口/CLI/事件契约时设为 true（强制 complexity: high）
+security_sensitive: false  # 可选：涉及鉴权/权限/敏感数据时设为 true（强制 complexity: high）
 ---
 
 # Task N: <任务名称>
@@ -33,6 +35,42 @@ complexity: medium  # low | medium | high（影响模型选择策略）
 ## 复杂度
 
 <low / medium / high>，原因：<一句话说明>
+
+## 接口契约
+
+<!-- complexity 为 medium / high 时必填；只约束对外边界（导出签名、错误语义、数据结构），不规定内部实现结构 -->
+
+- `<文件路径>` → `<导出函数/类/路由/CLI 精确签名>`
+- 错误语义：<失败时抛出的错误类型/错误码或返回值契约>
+
+## 参考实现
+
+<!-- complexity 为 medium / high 时必填；引用项目中真实存在的同层代码与测试样例（用反引号写相对路径），若无现有同层参考请写明"无现有同层参考"及理由 -->
+
+- 同层样例：`<path/to/existing-module.ext#symbol>`（沿用其错误处理、日志与依赖获取方式）
+- 测试样例：`<path/to/existing-test.ext>`
+
+## 已定决策
+
+<!-- complexity 为 medium / high 时必填；记录已拍板的取舍。若契约中新增了构造参数、接口或抽象，必须在此写明生产调用方与业务理由 -->
+
+- 复用现有 `<模块/依赖>`，不新增无关抽象层
+- 范围边界：<明确不在本 task 做的扩展或优化>
+
+## 禁止项
+
+<!-- complexity 为 medium / high 时必填 -->
+
+- 不修改 `owns` 以外的文件
+- 不新增未批准依赖或配置项
+- 不为测试便利给生产代码新增构造参数、接口或仅测试方法
+
+## 失败路径
+
+<!-- complexity 为 medium / high 时必填；每项都要有生产处理逻辑与实现后行为测试 -->
+
+- `<异常/边界条件 1>` → `<预期错误/降级结果>`
+- `<异常/边界条件 2>` → `<预期错误/降级结果>`
 
 ## 实现步骤
 

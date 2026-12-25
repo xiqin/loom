@@ -32,7 +32,8 @@ function canonical(value) {
 }
 
 export function migrationDigest(plan) {
-  const { approval_sha256, ...body } = plan;
+  const body = { ...plan };
+  delete body.approval_sha256;
   return sha256(JSON.stringify(canonical(body)));
 }
 
@@ -91,71 +92,88 @@ function inputText(source, path) {
   return text;
 }
 
+function collectRequirementPayloads(source, payloads) {
+  if (!existsSync(join(source, 'requirements.json'))) return;
+  const ledger = JSON.parse(inputText(source, 'requirements.json'));
+  if (!validateRequirements(ledger)) throw new Error(`Unsupported requirements.json schema: ${ajv.errorsText(validateRequirements.errors)}`);
+  const errors = [];
+  validateRequirementsFile(source, errors, { intentReady: false });
+  if (errors.length) throw new Error(`Invalid requirements.json: ${errors.join('; ')}`);
+  for (const req of Array.isArray(ledger.requirements) ? ledger.requirements : Object.values(ledger.requirements)) {
+    req.status = 'failing';
+    for (const behavior of req.behaviors) behavior.status = 'failing';
+    if (ledger.schema_version === 2) req.intent.decision = { status: 'proposed' };
+  }
+  if (ledger.schema_version === 2) {
+    for (const path of listRequirementSourceFiles(source)) payloads.push({ path, content: inputText(source, path) });
+  }
+  payloads.push({ path: 'requirements.json', content: json(ledger) });
+}
+
+function parseMigrationTaskMeta(task, id, name) {
+  const match = task.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const meta = match ? yaml.load(match[1], { schema: yaml.JSON_SCHEMA }) : null;
+  const validReqs = Array.isArray(meta?.requirements) &&
+    meta.requirements.every(req => typeof req === 'string' && /^REQ-\d{3,}$/.test(req));
+  const validBehaviors = meta?.behavior_ids === undefined ||
+    (Array.isArray(meta.behavior_ids) && meta.behavior_ids.every(bid => typeof bid === 'string'));
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta) || !validReqs || !validBehaviors ||
+      (meta.id !== undefined && meta.id !== id)) {
+    throw new Error(`Unsupported task frontmatter: ${name}`);
+  }
+  return meta;
+}
+
+function collectTaskPayloads(source, target, createdAt, traceability, payloads) {
+  const tasksDir = join(source, 'tasks');
+  if (!existsSync(tasksDir)) return;
+  const taskIds = new Set();
+  for (const name of readdirSync(tasksDir).sort()) {
+    if (!/^T\d+\.md$/.test(name) || !lstatSync(join(tasksDir, name)).isFile()) throw new Error(`Unsupported task input: tasks/${name}`);
+    const id = basename(name, '.md');
+    const task = inputText(source, `tasks/${name}`);
+    const meta = parseMigrationTaskMeta(task, id, name);
+    if (taskIds.has(id.toLowerCase())) throw new Error(`Duplicate task input: ${name}`);
+    taskIds.add(id.toLowerCase());
+    for (const reqId of meta.requirements) {
+      const entry = traceability.requirements[reqId];
+      if (!entry) throw new Error(`Task ${id} references an unknown requirement: ${reqId}`);
+      if (!entry.tasks.includes(id)) entry.tasks.push(id);
+    }
+    for (const behaviorId of meta.behavior_ids || []) {
+      const reqId = behaviorId.split('-B')[0];
+      const entry = traceability.requirements[reqId];
+      if (!meta.requirements.includes(reqId) || !entry?.behaviors[behaviorId]) throw new Error(`Task ${id} references an unknown behavior: ${behaviorId}`);
+      if (!entry.behaviors[behaviorId].tasks.includes(id)) entry.behaviors[behaviorId].tasks.push(id);
+    }
+    payloads.push({ path: `tasks/${name}`, content: task });
+    payloads.push({ path: `task-states/${id}.state.json`, content: json({
+      task_id: id, spec_dir: target, status: 'pending', retry_count: 0,
+      agent_session_id: null, created_at: createdAt, updated_at: createdAt,
+      last_reviewer_result: null, blocker: null
+    }) });
+  }
+}
+
 function inputPayloads(source, target, createdAt) {
   const payloads = [{ path: 'spec.md', content: inputText(source, 'spec.md') }];
   if (existsSync(join(source, 'plan.md'))) payloads.push({ path: 'plan.md', content: inputText(source, 'plan.md') });
-  if (existsSync(join(source, 'requirements.json'))) {
-    const ledger = JSON.parse(inputText(source, 'requirements.json'));
-    if (!validateRequirements(ledger)) throw new Error(`Unsupported requirements.json schema: ${ajv.errorsText(validateRequirements.errors)}`);
-    const errors = [];
-    validateRequirementsFile(source, errors, { intentReady: false });
-    if (errors.length) throw new Error(`Invalid requirements.json: ${errors.join('; ')}`);
-    for (const req of Array.isArray(ledger.requirements) ? ledger.requirements : Object.values(ledger.requirements)) {
-      req.status = 'failing';
-      for (const behavior of req.behaviors) behavior.status = 'failing';
-      if (ledger.schema_version === 2) req.intent.decision = { status: 'proposed' };
-    }
-    if (ledger.schema_version === 2) {
-      for (const path of listRequirementSourceFiles(source)) payloads.push({ path, content: inputText(source, path) });
-    }
-    payloads.push({ path: 'requirements.json', content: json(ledger) });
-  }
+  collectRequirementPayloads(source, payloads);
   const traceability = buildTraceabilityFromSpec(source);
   for (const entry of Object.values(traceability.requirements)) {
     entry.tasks = [];
     for (const behavior of Object.values(entry.behaviors)) behavior.tasks = [];
   }
-  const tasksDir = join(source, 'tasks');
-  if (existsSync(tasksDir)) {
-    const taskIds = new Set();
-    for (const name of readdirSync(tasksDir).sort()) {
-      if (!/^T\d+\.md$/.test(name) || !lstatSync(join(tasksDir, name)).isFile()) throw new Error(`Unsupported task input: tasks/${name}`);
-      const id = basename(name, '.md');
-      const task = inputText(source, `tasks/${name}`);
-      const match = task.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-      const meta = match ? yaml.load(match[1], { schema: yaml.JSON_SCHEMA }) : null;
-      if (!meta || typeof meta !== 'object' || Array.isArray(meta) ||
-          !Array.isArray(meta.requirements) || meta.requirements.some(req => typeof req !== 'string' || !/^REQ-\d{3,}$/.test(req)) ||
-          (meta.behavior_ids !== undefined && (!Array.isArray(meta.behavior_ids) || meta.behavior_ids.some(id => typeof id !== 'string'))) ||
-          (meta.id !== undefined && meta.id !== id)) throw new Error(`Unsupported task frontmatter: ${name}`);
-      if (taskIds.has(id.toLowerCase())) throw new Error(`Duplicate task input: ${name}`);
-      taskIds.add(id.toLowerCase());
-      for (const reqId of meta.requirements) {
-        const entry = traceability.requirements[reqId];
-        if (!entry) throw new Error(`Task ${id} references an unknown requirement: ${reqId}`);
-        if (!entry.tasks.includes(id)) entry.tasks.push(id);
-      }
-      for (const behaviorId of meta.behavior_ids || []) {
-        const reqId = behaviorId.split('-B')[0];
-        const entry = traceability.requirements[reqId];
-        if (!meta.requirements.includes(reqId) || !entry?.behaviors[behaviorId]) throw new Error(`Task ${id} references an unknown behavior: ${behaviorId}`);
-        if (!entry.behaviors[behaviorId].tasks.includes(id)) entry.behaviors[behaviorId].tasks.push(id);
-      }
-      payloads.push({ path: `tasks/${name}`, content: task });
-      payloads.push({ path: `task-states/${id}.state.json`, content: json({
-        task_id: id, spec_dir: target, status: 'pending', retry_count: 0,
-        agent_session_id: null, created_at: createdAt, updated_at: createdAt,
-        last_reviewer_result: null, blocker: null
-      }) });
-    }
-  }
+  collectTaskPayloads(source, target, createdAt, traceability, payloads);
   // Rebuild intent links; old test/evidence claims never become new-run proof.
   payloads.push({ path: 'traceability.json', content: json(traceability) });
   return payloads;
 }
 
 function resolveBaseline(root, state, steps, baseline) {
-  const needsOwnership = steps.some(step => step.validators?.includes('diff-within-ownership'));
+  const needsOwnership = steps.some(step =>
+    step.validators?.includes('diff-within-ownership') || step.validators?.includes('diff-quality-pass')
+  );
   if (!needsOwnership) {
     if (baseline !== undefined) throw new Error('A baseline is only accepted for an enabled ownership gate');
     return null;

@@ -18,11 +18,13 @@ Loom 流水线用声明式 validator 替代"只看 PASS 文本"。每个阶段�
 | `artifact-analysis-pass` | `analyze-artifacts` | spec、requirements、task 与 traceability 的映射一致 |
 | `convergence-pass` | `converge` | tests/evidence 指向可读取的非空本地文件；失败回流 executing，最多 3 轮 |
 | `review-receipts-pass` | 显式声明的阶段/审批门禁 | 每个任务和必需角色的最新 v3 审查收据必须为 PASS、有效签名、当前快照，报告及 findings 哈希一致；已知阻断 finding 也必须关闭 |
-| `diff-within-ownership` | 显式声明的阶段/审批门禁 | 相对初始化提交检查工作区、暂存区、后续提交和未跟踪文件，变更必须在任务 owns 并集内 |
+| `diff-within-ownership` | 显式声明的阶段/审批门禁 | 相对初始化提交检查工作区、暂存区、后续提交和未跟踪文件，变更必须在任务 owns 并集内（另有单 task 增量检查 API `validateTaskOwnership`） |
+| `diff-quality-pass` | 显式声明的阶段/审批门禁 | 扫描新增代码 diff 中的偷懒残留（`TODO/FIXME`、空 `catch`、`it.skip/only`、`debugger`、连续 5 行以上注释代码）；需要 `ownership_base_commit` |
+| `frozen-expectations-pass` | 显式声明的阶段/审批门禁 | 强制 `medium` / `high` 复杂度任务存在冻结实现包并通过 `--check-expectations`（允许执行期更新 `traceability.json` 的 `tests`/`evidence` 与 behavior `status`） |
 | `no-blocking-findings` | 显式声明的阶段/审批门禁 | 检查 findings/*.json；缺失/无效账本、未关闭 error/blocker、缺少当前可信测试关闭证据均阻断 |
 | `quality-profile-pass` | 显式声明的阶段/审批门禁 | 质量档案全部命令必须有当前、完整、可信签名的实际 runner 收据；使用外部 `LOOM_RECEIPT_PUBLIC_KEY`，不能只看质量报告 PASS |
 
-后四项已实现，但默认模板未静默启用，不能将“可用”误报为所有旧流程均已强制执行。审查、关闭证据及权限边界见 [policy-gates.md](policy-gates.md)；质量档案见 [quality-profiles.md](quality-profiles.md)。
+后六项已实现，但默认模板未静默启用，不能将“可用”误报为所有旧流程均已强制执行。审查、关闭证据及权限边界见 [policy-gates.md](policy-gates.md)；质量档案见 [quality-profiles.md](quality-profiles.md)。
 
 工作流加载时会拒绝未知 validator、重复 step/validator、无效 reviewer 数组、非布尔 evidence/runner 字段及缺少报告门禁的 runner step。动态初始化、调整和推进也校验相同字段。此处是策略相关的早期契约校验，不是完整的工作流图或宿主能力校验。
 
@@ -67,11 +69,13 @@ quickfix / chore / hotfix / bugfix 等轻量流程不在 verification 声明 `ve
 
 | 脚本 | 说明 |
 |------|------|
-| `skills/loom-writing-plans/scripts/validate-plan.mjs` | plan/tasks/requirements/traceability 一致性；task `behavior_ids` 校验；依赖环；owns 冲突 |
+| `skills/loom-writing-plans/scripts/validate-plan.mjs` | plan/tasks/requirements/traceability 一致性；`complexity` 枚举与复杂度下限；`medium/high` 五节契约与参考实现路径存在性；依赖环；owns 冲突 |
 | `skills/loom-verification-before-completion/scripts/verify-artifacts.mjs` | test-report/verify-report PASS + REQ 覆盖；requirements/traceability 闭环；引用文件存在 |
 | `src/core/requirements.js` | requirements.json 生成/校验；behavior status 状态机 |
 | `src/core/traceability.js` | traceability.json 生成/校验；REQ/behavior 级闭环；引用文件解析 |
-| `src/core/implementation-packets.js` | implementation packet 生成/校验；stale 检测 |
+| `src/core/implementation-packets.js` | implementation packet 生成/校验、`expectations_sha256`（`--check-expectations`）与 `medium/high` 冻结预期检查 |
+| `src/core/diff-quality.js` | 新增 diff 偷懒检测（`diff-quality-pass`）与隔离 worktree 基线回退测试强度校验（`checkBaselineRevertTestStrength`） |
+| `src/core/di-smell.js` | JS/TS AST 级 DI 异味启发式扫描（仅警告，交审查维度 7 裁决） |
 | `src/core/receipts.js` | 结构化收据构建/写入/校验；日志存在、非空、SHA-256 和 artifact fingerprint 校验；限制日志目录逃逸 |
 | `src/core/evaluators.js` | 顺序聚合 requirements / architecture / security-test 静态检查；缺少必需输入时 FAIL，不代表独立 Agent 语义审查 |
 

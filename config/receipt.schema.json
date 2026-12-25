@@ -46,6 +46,8 @@
     "snapshot": { "$ref": "#/definitions/snapshot" },
     "execution": { "$ref": "#/definitions/execution" },
     "review": { "$ref": "#/definitions/review" },
+    "executed_by": { "$ref": "#/definitions/modelIdentity" },
+    "reviewed_by": { "$ref": "#/definitions/modelIdentity" },
     "signature": {
       "type": "object",
       "required": ["algorithm", "value"],
@@ -145,6 +147,24 @@
         "id": { "type": "string" },
         "severity": { "type": "string", "enum": ["info", "warning", "error", "blocker"] }
       }
+    },
+    "modelIdentity": {
+      "type": "object",
+      "required": ["source"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": ["string", "null"], "minLength": 1 },
+        "model": { "type": ["string", "null"], "minLength": 1 },
+        "tier": { "type": ["string", "null"], "enum": ["light", "standard", "strong", null] },
+        "source": { "type": "string", "enum": ["host", "declared", "unknown"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "unknown" } }, "required": ["source"] },
+          "then": { "properties": { "model": { "type": "null" } } },
+          "else": { "required": ["model"], "properties": { "model": { "type": "string", "minLength": 1, "pattern": "\\S" } } }
+        }
+      ]
     }
   }
 }

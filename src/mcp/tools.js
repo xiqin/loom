@@ -240,7 +240,9 @@ export const TOOL_DEFINITIONS = [
         spec_dir: { type: 'string', description: 'Path to spec directory (optional if attached)' },
         task_id: { type: 'string', description: 'Task ID (e.g. T1)' },
         status: { type: 'string', enum: ['pending', 'executing', 'reviewing', 'done', 'failed', 'blocked'] },
-        blocker: { type: 'string', description: 'Blocker reason (when status is blocked)' }
+        blocker: { type: 'string', description: 'Blocker reason (when status is blocked)' },
+        executed_by: { type: 'object', description: 'Optional executor model identity ({host, model, tier, source})' },
+        reviewed_by: { type: 'object', description: 'Optional reviewer model identity ({host, model, tier, source})' }
       },
       required: ['task_id', 'status']
     }
@@ -258,6 +260,8 @@ export const TOOL_DEFINITIONS = [
         status: { type: 'string', enum: HANDOFF_STATUSES, description: 'done | partial | blocked | failed', default: 'done' },
         summary: { type: 'string', description: 'Short handoff summary' },
         artifacts: { type: 'array', items: { type: 'string' }, description: 'Artifact paths to show in progress.md' },
+        executed_by: { type: 'object', description: 'Optional executor model identity ({host, model, tier, source})' },
+        reviewed_by: { type: 'object', description: 'Optional reviewer model identity ({host, model, tier, source})' },
         data: { type: 'object', description: 'Additional JSON fields to merge into the handoff' }
       }
     }
@@ -274,6 +278,8 @@ export const TOOL_DEFINITIONS = [
         status: { type: 'string', enum: HANDOFF_STATUSES, description: 'done | partial | blocked | failed', default: 'done' },
         summary: { type: 'string', description: 'Short handoff summary' },
         artifacts: { type: 'array', items: { type: 'string' }, description: 'Artifact paths to show in progress.md' },
+        executed_by: { type: 'object', description: 'Optional executor model identity ({host, model, tier, source})' },
+        reviewed_by: { type: 'object', description: 'Optional reviewer model identity ({host, model, tier, source})' },
         data: { type: 'object', description: 'Additional JSON fields to merge into the handoff' },
         advance: { type: 'boolean', description: 'Deprecated. Use loom_advance_pipeline separately to advance.' },
         context_detail: { type: 'string', enum: ['summary', 'full'], description: 'summary/default returns compact context; full returns the engine context' },
@@ -823,447 +829,405 @@ export function readMcpResource(uri, sessionStore, sessionId, { projectRoot } = 
 
 // ── 工具执行 ───────────────────────────────────────────────────────────────
 
-export async function executeToolCall(toolName, args, sessionStore, sessionId) {
-  const specDir = sessionStore.resolveSpecDir(sessionId, args.spec_dir);
-  const projectRoot = sessionStore.resolveProjectRoot(sessionId, args.project_root);
+function buildHandoffPayload(args) {
+  return {
+    ...(args.data || {}),
+    status: args.status || args.data?.status || 'done',
+    ...(args.summary ? { summary: args.summary } : {}),
+    ...(args.artifacts ? { artifacts: args.artifacts } : {}),
+    ...(args.executed_by ? { executed_by: args.executed_by } : {}),
+    ...(args.reviewed_by ? { reviewed_by: args.reviewed_by } : {})
+  };
+}
 
-  switch (toolName) {
+const TOOL_HANDLERS = {
+  loom_list_capabilities({ args, projectRoot }) {
+    const root = args.project_root || projectRoot;
+    const codegraphReady = existsSync(join(root, '.codegraph'));
+    const groups = Object.entries(CAPABILITY_GROUPS)
+      .filter(([key]) => key !== 'retrieval' || codegraphReady)
+      .map(([key, g]) => ({
+        group: key,
+        title: g.title,
+        when: g.when,
+        tools: g.tools,
+        external: Boolean(g.external),
+      }));
+    return {
+      hint: 'Pick the group that matches the task, then call only those tools. For context files, prefer loom_get_context over reading whole files.',
+      codegraph_available: codegraphReady,
+      groups,
+    };
+  },
 
-    case 'loom_list_capabilities': {
-      const root = args.project_root || projectRoot;
-      const codegraphReady = existsSync(join(root, '.codegraph'));
-      const groups = Object.entries(CAPABILITY_GROUPS)
-        .filter(([key]) => key !== 'retrieval' || codegraphReady)
-        .map(([key, g]) => ({
-          group: key,
-          title: g.title,
-          when: g.when,
-          tools: g.tools,
-          external: Boolean(g.external),
-        }));
-      return {
-        hint: 'Pick the group that matches the task, then call only those tools. For context files, prefer loom_get_context over reading whole files.',
-        codegraph_available: codegraphReady,
-        groups,
-      };
+  loom_get_context({ args, projectRoot }) {
+    if (!args.doc) return { error: `Missing doc. One of: ${DOC_KEYS.join(', ')}` };
+    const root = args.project_root || projectRoot;
+    const idx = loadContextIndex(join(root, '.loom'), args.doc);
+    if (!idx) return { error: `Context doc not found: ${args.doc}` };
+    if (args.full || process.env.LOOM_CONTEXT_FULL) return idx.full();
+
+    if (!args.section) {
+      const out = idx.outline();
+      if (out.section_count === 0) return { ...idx.full(), fallback: 'no-sections' };
+      return out;
     }
 
-    case 'loom_get_context': {
-      if (!args.doc) return { error: `Missing doc. One of: ${DOC_KEYS.join(', ')}` };
-      const root = args.project_root || projectRoot;
-      const idx = loadContextIndex(join(root, '.loom'), args.doc);
-      if (!idx) return { error: `Context doc not found: ${args.doc}` };
-      // 回退闸：显式 full 或全局开关 → 整篇原文（绕过分节，防前言丢失）
-      if (args.full || process.env.LOOM_CONTEXT_FULL) return idx.full();
+    const section = idx.getSection(args.section);
+    if (section && section.content && section.content.trim()) return section;
+    if (idx.sections.length === 0) return { ...idx.full(), fallback: 'no-sections' };
+    if (section) return { ...idx.full(), fallback: 'empty-section', requested_section: args.section };
+    return {
+      error: `Section "${args.section}" not found in ${args.doc}`,
+      available_sections: idx.outline().sections.map(s => s.title),
+    };
+  },
 
-      // L0 目录路径
-      if (!args.section) {
-        const out = idx.outline();
-        // 自动兜底：文档无任何 ## 节 → 目录为空，正文全在前言区会丢失 → 回全文
-        if (out.section_count === 0) return { ...idx.full(), fallback: 'no-sections' };
-        return out;
+  loom_get_project_status({ args, projectRoot }) {
+    const root = args.project_root || projectRoot;
+    const allSpecs = scanAllSpecs(root);
+    const filteredSpecs = args.active_only
+      ? allSpecs.filter(s => s.pipeline?.current_stage !== 'synced' && s.pipeline?.current_stage !== 'done')
+      : allSpecs;
+    const limitedSpecs = limitArray(filteredSpecs, positiveInt(args.limit, DEFAULT_STATUS_LIMIT));
+    const issues = [];
+    const constPath = join(root, '.loom', 'rules', 'constitution.md');
+    if (existsSync(constPath)) {
+      const c = readFileSync(constPath, 'utf-8');
+      const ph = c.match(/\{\{[A-Z_]+\}\}/g);
+      if (ph) issues.push(`constitution.md has ${ph.length} unrendered placeholders`);
+    }
+    if (!existsSync(join(root, '.loom', 'workflow.yaml'))) {
+      issues.push('Missing .loom/workflow.yaml');
+    }
+    return {
+      project_root: root,
+      active_pipelines: filteredSpecs.length,
+      total_pipelines: allSpecs.length,
+      returned_pipelines: limitedSpecs.items.length,
+      truncated: limitedSpecs.truncated,
+      omitted_pipelines: limitedSpecs.omitted,
+      detail: args.detail === 'full' ? 'full' : 'summary',
+      pipelines: args.detail === 'full'
+        ? limitedSpecs.items
+        : limitedSpecs.items.map(s => ({
+          spec_dir: s.spec_dir,
+          stage: s.pipeline?.current_stage,
+          pipeline_type: s.pipeline?.pipeline_type,
+          tasks_total: s.tasks.length,
+          tasks_done: s.tasks.filter(t => t.status === 'done').length,
+          tasks_blocked: s.tasks.filter(t => t.status === 'blocked').length,
+          handoffs_total: s.handoffs.length,
+          updated_at: s.pipeline?.updated_at
+        })),
+      read_more_hint: limitedSpecs.truncated ? 'Pass a larger limit or detail:"full" only when needed.' : null,
+      health_issues: issues
+    };
+  },
+
+  loom_get_pipeline_context({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const engine = new PipelineEngine(projectRoot, safeResolveSpecDir(projectRoot, specDir));
+    const ctx = engine.getStageContext();
+    if (!ctx) return { error: 'Pipeline not initialized' };
+    const currentStep = engine.getSteps().find(s => s.id === ctx.current_stage);
+    ctx.constraints = {
+      must_produce: currentStep?.outputs || [],
+      must_not_skip: currentStep?.skill ? [currentStep.skill] : [],
+      requires_files: currentStep?.requires || [],
+    };
+    ctx.forbidden_actions = [
+      'Do not skip the current stage skill',
+      'Do not advance without producing required outputs',
+      'Do not start the next stage before compressing closed-stage raw context',
+    ];
+    if (args.detail === 'full') return { ...ctx, detail: 'full' };
+    return summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit });
+  },
+
+  async loom_select_pipeline({ args, specDir, projectRoot }) {
+    if (!args.request) return { error: 'request is required' };
+    const absSpec = specDir ? safeResolveSpecDir(projectRoot, specDir) : null;
+    const selector = new PipelineSelector(projectRoot, absSpec);
+    const result = await selector.select(args.request, args.assessment);
+
+    if (!args.initialize) return result;
+    if (!absSpec) return { error: 'spec_dir is required when initialize=true' };
+    return await withSpecLock(absSpec, () => {
+      const engine = new PipelineEngine(projectRoot, absSpec, { requirePipelines: false });
+      const initResult = engine.initialize(null, { dynamicSteps: result.steps });
+      return { ...result, initialized: true, state: initResult.state };
+    });
+  },
+
+  async loom_advance_pipeline({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs, { worktreeRoot: args.worktree_root || null }).advance());
+  },
+
+  async loom_approve_gate({ specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs).approve());
+  },
+
+  async loom_update_task_state({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => {
+      const store = new PipelineStateStore(abs, { projectRoot });
+      const patch = { status: args.status };
+      if (args.blocker) patch.blocker = args.blocker;
+      if (args.executed_by) patch.executed_by = args.executed_by;
+      if (args.reviewed_by) patch.reviewed_by = args.reviewed_by;
+      if (args.status === 'failed') {
+        const current = store.readTask(args.task_id);
+        if (current) patch.retry_count = (current.retry_count || 0) + 1;
       }
+      const state = store.updateTask(args.task_id, patch);
+      return { ok: true, task: state };
+    });
+  },
 
-      // L1 取节路径
-      const section = idx.getSection(args.section);
-      // 命中且有正文 → 正常分级返回（省 token）
-      if (section && section.content && section.content.trim()) return section;
-      // 文档根本无分节 → 没法匹配，回全文兜底
-      if (idx.sections.length === 0) return { ...idx.full(), fallback: 'no-sections' };
-      // 命中但正文为空 → 回全文兜底，避免空响应丢信息
-      if (section) return { ...idx.full(), fallback: 'empty-section', requested_section: args.section };
-      // 有节但没匹配上 = 大概率拼错节名 → 给目录廉价重试，不整篇 dump
-      return {
-        error: `Section "${args.section}" not found in ${args.doc}`,
-        available_sections: idx.outline().sections.map(s => s.title),
-      };
-    }
-
-    case 'loom_get_project_status': {
-      const root = args.project_root || projectRoot;
-      const allSpecs = scanAllSpecs(root);
-      const filteredSpecs = args.active_only
-        ? allSpecs.filter(s => s.pipeline?.current_stage !== 'synced' && s.pipeline?.current_stage !== 'done')
-        : allSpecs;
-      const limitedSpecs = limitArray(filteredSpecs, positiveInt(args.limit, DEFAULT_STATUS_LIMIT));
-      // health checks
-      const issues = [];
-      const constPath = join(root, '.loom', 'rules', 'constitution.md');
-      if (existsSync(constPath)) {
-        const c = readFileSync(constPath, 'utf-8');
-        const ph = c.match(/\{\{[A-Z_]+\}\}/g);
-        if (ph) issues.push(`constitution.md has ${ph.length} unrendered placeholders`);
-      }
-      if (!existsSync(join(root, '.loom', 'workflow.yaml'))) {
-        issues.push('Missing .loom/workflow.yaml');
-      }
-      return {
-        project_root: root,
-        active_pipelines: filteredSpecs.length,
-        total_pipelines: allSpecs.length,
-        returned_pipelines: limitedSpecs.items.length,
-        truncated: limitedSpecs.truncated,
-        omitted_pipelines: limitedSpecs.omitted,
-        detail: args.detail === 'full' ? 'full' : 'summary',
-        pipelines: args.detail === 'full'
-          ? limitedSpecs.items
-          : limitedSpecs.items.map(s => ({
-            spec_dir: s.spec_dir,
-            stage: s.pipeline?.current_stage,
-            pipeline_type: s.pipeline?.pipeline_type,
-            tasks_total: s.tasks.length,
-            tasks_done: s.tasks.filter(t => t.status === 'done').length,
-            tasks_blocked: s.tasks.filter(t => t.status === 'blocked').length,
-            handoffs_total: s.handoffs.length,
-            updated_at: s.pipeline?.updated_at
-          })),
-        read_more_hint: limitedSpecs.truncated ? 'Pass a larger limit or detail:"full" only when needed.' : null,
-        health_issues: issues
-      };
-    }
-
-    case 'loom_get_pipeline_context': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const engine = new PipelineEngine(projectRoot, safeResolveSpecDir(projectRoot, specDir));
-      const ctx = engine.getStageContext();
-      if (!ctx) return { error: 'Pipeline not initialized' };
-      const currentStep = engine.getSteps().find(s => s.id === ctx.current_stage);
-      ctx.constraints = {
-        must_produce: currentStep?.outputs || [],
-        must_not_skip: currentStep?.skill ? [currentStep.skill] : [],
-        requires_files: currentStep?.requires || [],
-      };
-      ctx.forbidden_actions = [
-        'Do not skip the current stage skill',
-        'Do not advance without producing required outputs',
-        'Do not start the next stage before compressing closed-stage raw context',
-      ];
-      if (args.detail === 'full') return { ...ctx, detail: 'full' };
-      return summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit });
-    }
-
-    case 'loom_select_pipeline': {
-      if (!args.request) return { error: 'request is required' };
-      const absSpec = specDir ? safeResolveSpecDir(projectRoot, specDir) : null;
-      const selector = new PipelineSelector(projectRoot, absSpec);
-      const result = await selector.select(args.request, args.assessment);
-
-      if (!args.initialize) return result;
-
-      if (!absSpec) return { error: 'spec_dir is required when initialize=true' };
-      return await withSpecLock(absSpec, () => {
-        const engine = new PipelineEngine(projectRoot, absSpec, { requirePipelines: false });
-        const initResult = engine.initialize(null, { dynamicSteps: result.steps });
-        return { ...result, initialized: true, state: initResult.state };
-      });
-    }
-
-    case 'loom_advance_pipeline': {
-      if (!specDir) return { error: 'No spec_dir' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs, { worktreeRoot: args.worktree_root || null }).advance());
-    }
-
-    case 'loom_approve_gate': {
-      if (!specDir) return { error: 'No spec_dir' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => new PipelineEngine(projectRoot, abs).approve());
-    }
-
-    case 'loom_update_task_state': {
-      if (!specDir) return { error: 'No spec_dir' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => {
-        const store = new PipelineStateStore(abs, { projectRoot });
-        const patch = { status: args.status };
-        if (args.blocker) patch.blocker = args.blocker;
-        if (args.status === 'failed') {
-          const current = store.readTask(args.task_id);
-          if (current) patch.retry_count = (current.retry_count || 0) + 1;
-        }
-        const state = store.updateTask(args.task_id, patch);
-        return { ok: true, task: state };
-      });
-    }
-
-    case 'loom_write_handoff': {
-      if (!specDir) return { error: 'No spec_dir' };
-      if (!args.stage && !args.task_id) return { error: 'stage or task_id is required' };
-      if (args.stage && args.task_id) return { error: 'Use only one of stage or task_id' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => {
-        const store = new PipelineStateStore(abs, { projectRoot });
-        const payload = {
-          ...(args.data || {}),
-          status: args.status || args.data?.status || 'done',
-          ...(args.summary ? { summary: args.summary } : {}),
-          ...(args.artifacts ? { artifacts: args.artifacts } : {})
-        };
-        if (args.stage) {
-          store.writeStageHandoff(args.stage, payload);
-          return {
-            ok: true,
-            path: `handoffs/${args.stage}.json`,
-            handoff: compactHandoff(store.readHandoff(args.stage)),
-            next_required_action: 'call loom_advance_pipeline when the stage gates are satisfied',
-            compression_guidance: OPTIONAL_COMPACTION_GUIDANCE
-          };
-        }
-        store.writeHandoff(args.task_id, payload);
-        return {
-          ok: true,
-          path: `handoffs/${args.task_id}.json`,
-          handoff: compactHandoff(store.readHandoff(args.task_id)),
-          next_required_action: 'use this compact handoff to locate artifacts, then verify signatures against current source'
-        };
-      });
-    }
-
-    case 'loom_stage_checkpoint': {
-      if (!specDir) return { error: 'No spec_dir' };
-      if (!args.stage) return { error: 'stage is required' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => {
-        const engine = new PipelineEngine(projectRoot, abs);
-        const initialCtx = engine.getStageContext();
-        if (!initialCtx) return { error: 'Pipeline not initialized' };
-        if (args.stage !== initialCtx.current_stage) {
-          return { error: `checkpoint stage "${args.stage}" does not match current stage "${initialCtx.current_stage}"` };
-        }
-
-        const store = new PipelineStateStore(abs, { projectRoot });
-        const payload = {
-          ...(args.data || {}),
-          status: args.status || args.data?.status || 'done',
-          ...(args.summary ? { summary: args.summary } : {}),
-          ...(args.artifacts ? { artifacts: args.artifacts } : {})
-        };
+  async loom_write_handoff({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    if (!args.stage && !args.task_id) return { error: 'stage or task_id is required' };
+    if (args.stage && args.task_id) return { error: 'Use only one of stage or task_id' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => {
+      const store = new PipelineStateStore(abs, { projectRoot });
+      const payload = buildHandoffPayload(args);
+      if (args.stage) {
         store.writeStageHandoff(args.stage, payload);
-
-        const advance = args.advance
-          ? {
-              ok: false,
-              skipped: true,
-              required_action: 'loom_advance_pipeline',
-              hint: OPTIONAL_COMPACTION_GUIDANCE,
-            }
-          : { ok: true, skipped: true };
-        const ctx = engine.getStageContext();
-        const currentStep = ctx ? engine.getSteps().find(s => s.id === ctx.current_stage) : null;
-        if (ctx) {
-          ctx.constraints = {
-            must_produce: currentStep?.outputs || [],
-            must_not_skip: currentStep?.skill ? [currentStep.skill] : [],
-            requires_files: currentStep?.requires || [],
-          };
-          ctx.forbidden_actions = [
-            'Do not skip the current stage skill',
-            'Do not advance without producing required outputs',
-          ];
-        }
-
         return {
           ok: true,
           path: `handoffs/${args.stage}.json`,
-          handoff_summary: {
-            stage: args.stage,
-            status: payload.status,
-            summary: payload.summary || null,
-            artifacts: payload.artifacts || []
-          },
-          advance,
-          context: ctx
-            ? (args.context_detail === 'full' ? { ...ctx, detail: 'full' } : summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit }))
-            : null,
-          next_required_action: '门禁通过后调用 loom_advance_pipeline 推进',
+          handoff: compactHandoff(store.readHandoff(args.stage)),
+          next_required_action: 'call loom_advance_pipeline when the stage gates are satisfied',
           compression_guidance: OPTIONAL_COMPACTION_GUIDANCE
         };
-      });
+      }
+      store.writeHandoff(args.task_id, payload);
+      return {
+        ok: true,
+        path: `handoffs/${args.task_id}.json`,
+        handoff: compactHandoff(store.readHandoff(args.task_id)),
+        next_required_action: 'use this compact handoff to locate artifacts, then verify signatures against current source'
+      };
+    });
+  },
+
+  async loom_stage_checkpoint({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    if (!args.stage) return { error: 'stage is required' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => {
+      const engine = new PipelineEngine(projectRoot, abs);
+      const initialCtx = engine.getStageContext();
+      if (!initialCtx) return { error: 'Pipeline not initialized' };
+      if (args.stage !== initialCtx.current_stage) {
+        return { error: `checkpoint stage "${args.stage}" does not match current stage "${initialCtx.current_stage}"` };
+      }
+
+      const store = new PipelineStateStore(abs, { projectRoot });
+      const payload = buildHandoffPayload(args);
+      store.writeStageHandoff(args.stage, payload);
+
+      const advance = args.advance
+        ? {
+            ok: false,
+            skipped: true,
+            required_action: 'loom_advance_pipeline',
+            hint: OPTIONAL_COMPACTION_GUIDANCE,
+          }
+        : { ok: true, skipped: true };
+      const ctx = engine.getStageContext();
+      const currentStep = ctx ? engine.getSteps().find(s => s.id === ctx.current_stage) : null;
+      if (ctx) {
+        ctx.constraints = {
+          must_produce: currentStep?.outputs || [],
+          must_not_skip: currentStep?.skill ? [currentStep.skill] : [],
+          requires_files: currentStep?.requires || [],
+        };
+        ctx.forbidden_actions = [
+          'Do not skip the current stage skill',
+          'Do not advance without producing required outputs',
+        ];
+      }
+
+      return {
+        ok: true,
+        path: `handoffs/${args.stage}.json`,
+        handoff_summary: {
+          stage: args.stage,
+          status: payload.status,
+          summary: payload.summary || null,
+          artifacts: payload.artifacts || []
+        },
+        advance,
+        context: ctx
+          ? (args.context_detail === 'full' ? { ...ctx, detail: 'full' } : summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit }))
+          : null,
+        next_required_action: '门禁通过后调用 loom_advance_pipeline 推进',
+        compression_guidance: OPTIONAL_COMPACTION_GUIDANCE
+      };
+    });
+  },
+
+  async loom_adjust_pipeline({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir' };
+    if (!args.new_remaining_steps?.length) return { error: 'new_remaining_steps is required and must not be empty' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return await withSpecLock(abs, () => {
+      const engine = new PipelineEngine(projectRoot, abs);
+      return engine.adjust(args.new_remaining_steps);
+    });
+  },
+
+  loom_get_memory({ args, projectRoot }) {
+    const memStore = new MemoryStore(join(projectRoot, '.loom'));
+    return memStore.list({
+      type: args.type,
+      tag: args.tag,
+      scope: args.scope,
+      stage: args.stage,
+      file: args.file,
+      specDir: args.spec_dir,
+      pr: args.pr,
+      commit: args.commit,
+      task: args.task,
+      handoff: args.handoff,
+      includeExpired: args.include_expired,
+      limit: args.limit || 10,
+    });
+  },
+
+  loom_add_memory({ args, projectRoot }) {
+    const memStore = new MemoryStore(join(projectRoot, '.loom'));
+    const entry = memStore.add(args.type, args.content, {
+      context: args.context,
+      tags: args.tags,
+      source: args.source,
+      confidence: args.confidence,
+      scope: args.scope,
+      expiresAt: args.expires_at,
+      specDir: args.spec_dir,
+      pr: args.pr,
+      commit: args.commit,
+      task: args.task,
+      handoff: args.handoff,
+      stage: args.stage,
+      files: args.files,
+    });
+    return { ok: true, entry };
+  },
+
+  loom_attach_spec({ args, projectRoot, sessionStore, sessionId }) {
+    sessionStore.attach(sessionId, args.spec_dir, args.project_root || projectRoot);
+    return { ok: true, attached: args.spec_dir };
+  },
+
+  loom_load_tool_group({ args, sessionStore, sessionId }) {
+    const group = args.group;
+    if (!CAPABILITY_GROUPS[group]) return { error: `Unknown group: ${group}. Available: ${Object.keys(CAPABILITY_GROUPS).join(', ')}` };
+    sessionStore.loadGroup(sessionId, group);
+    const toolNames = CAPABILITY_GROUPS[group].tools.filter(t => TOOL_DEFINITIONS.some(td => td.name === t));
+    return { ok: true, group, loaded_tools: toolNames };
+  },
+
+  loom_get_skill_context({ args }) {
+    const loader = new SkillLoader(SKILLS_DIR);
+    if (!args.skill) {
+      const summaries = loader.listSummaries();
+      return {
+        level: 'L0',
+        total_skills: summaries.length,
+        total_tokens: summaries.reduce((sum, s) => sum + s.tokens, 0),
+        hint: 'Call with skill name to get essentials, skill + section for a single section, or full:true only when the whole skill is required.',
+        skills: summaries,
+      };
     }
-
-    case 'loom_adjust_pipeline': {
-      if (!specDir) return { error: 'No spec_dir' };
-      if (!args.new_remaining_steps?.length) return { error: 'new_remaining_steps is required and must not be empty' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      return await withSpecLock(abs, () => {
-        const engine = new PipelineEngine(projectRoot, abs);
-        const result = engine.adjust(args.new_remaining_steps);
-        return result;
-      });
-    }
-
-    case 'loom_get_memory': {
-      const memStore = new MemoryStore(join(projectRoot, '.loom'));
-      return memStore.list({
-        type: args.type,
-        tag: args.tag,
-        scope: args.scope,
-        stage: args.stage,
-        file: args.file,
-        specDir: args.spec_dir,
-        pr: args.pr,
-        commit: args.commit,
-        task: args.task,
-        handoff: args.handoff,
-        includeExpired: args.include_expired,
-        limit: args.limit || 10,
-      });
-    }
-
-    case 'loom_add_memory': {
-      const memStore = new MemoryStore(join(projectRoot, '.loom'));
-      const entry = memStore.add(args.type, args.content, {
-        context: args.context,
-        tags: args.tags,
-        source: args.source,
-        confidence: args.confidence,
-        scope: args.scope,
-        expiresAt: args.expires_at,
-        specDir: args.spec_dir,
-        pr: args.pr,
-        commit: args.commit,
-        task: args.task,
-        handoff: args.handoff,
-        stage: args.stage,
-        files: args.files,
-      });
-      return { ok: true, entry };
-    }
-
-    case 'loom_attach_spec': {
-      sessionStore.attach(sessionId, args.spec_dir, args.project_root || projectRoot);
-      return { ok: true, attached: args.spec_dir };
-    }
-
-    case 'loom_load_tool_group': {
-      const group = args.group;
-      if (!CAPABILITY_GROUPS[group]) return { error: `Unknown group: ${group}. Available: ${Object.keys(CAPABILITY_GROUPS).join(', ')}` };
-      sessionStore.loadGroup(sessionId, group);
-      const toolNames = CAPABILITY_GROUPS[group].tools.filter(t => TOOL_DEFINITIONS.some(td => td.name === t));
-      return { ok: true, group, loaded_tools: toolNames };
-    }
-
-    case 'loom_get_skill_context': {
-      const loader = new SkillLoader(SKILLS_DIR);
-
-      // 无 skill 参数 → L0 全量摘要
-      if (!args.skill) {
-        const summaries = loader.listSummaries();
+    if (args.section) {
+      const section = loader.getSkillSection(args.skill, args.section);
+      if (!section) {
+        const summary = loader.getSummary(args.skill);
         return {
-          level: 'L0',
-          total_skills: summaries.length,
-          total_tokens: summaries.reduce((sum, s) => sum + s.tokens, 0),
-          hint: 'Call with skill name to get essentials, skill + section for a single section, or full:true only when the whole skill is required.',
-          skills: summaries,
+          error: `Section "${args.section}" not found in skill "${args.skill}"`,
+          available_sections: summary ? summary.sections : [],
         };
       }
-
-      // 有 skill + section → L1 单节
-      if (args.section) {
-        const section = loader.getSkillSection(args.skill, args.section);
-        if (!section) {
-          const summary = loader.getSummary(args.skill);
-          return {
-            error: `Section "${args.section}" not found in skill "${args.skill}"`,
-            available_sections: summary ? summary.sections : [],
-          };
-        }
-        return { level: 'L1', ...section };
-      }
-
-      if (!args.full) {
-        const essentials = loader.getSkillEssentials(args.skill);
-        if (!essentials) return { error: `Skill not found: ${args.skill}. Call without args to list all skills.` };
-        return { level: 'L0.5', ...essentials };
-      }
-
-      // 显式 full:true → L1 完整 skill
-      const full = loader.getFullSkill(args.skill);
-      if (!full) return { error: `Skill not found: ${args.skill}. Call without args to list all skills.` };
-      return { level: 'L1', ...full };
+      return { level: 'L1', ...section };
     }
-
-    case 'loom_telemetry': {
-      return getSnapshot();
+    if (!args.full) {
+      const essentials = loader.getSkillEssentials(args.skill);
+      if (!essentials) return { error: `Skill not found: ${args.skill}. Call without args to list all skills.` };
+      return { level: 'L0.5', ...essentials };
     }
+    const full = loader.getFullSkill(args.skill);
+    if (!full) return { error: `Skill not found: ${args.skill}. Call without args to list all skills.` };
+    return { level: 'L1', ...full };
+  },
 
-    case 'loom_detail_expansion_check': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      const r = runDetailExpansionCheck(abs);
-      return {
-        ok: r.ok,
-        errors: r.errors || [],
-        warnings: r.warnings || [],
-        stats: r.stats,
-        error: r.error || null,
-      };
-    }
+  loom_telemetry() {
+    return getSnapshot();
+  },
 
-    case 'loom_validate_plan': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      const r = validatePlan({ specDir: abs });
-      return {
-        ok: r.ok,
-        errors: r.errors || [],
-        warnings: r.warnings || [],
-        plan_path: r.planPath,
-        tasks_dir: r.tasksDir,
-        task_files: r.taskFiles || [],
-      };
-    }
+  loom_detail_expansion_check({ specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const r = runDetailExpansionCheck(abs);
+    return { ok: r.ok, errors: r.errors || [], warnings: r.warnings || [], stats: r.stats, error: r.error || null };
+  },
 
-    case 'loom_analyze_artifacts': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      const r = runAnalyzeArtifacts(abs);
-      return {
-        ok: r.ok,
-        error: r.error || null,
-        errors: r.errors || [],
-        report: r.report,
-      };
-    }
+  loom_validate_plan({ specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const r = validatePlan({ specDir: abs, projectRoot });
+    return {
+      ok: r.ok,
+      errors: r.errors || [],
+      warnings: r.warnings || [],
+      plan_path: r.planPath,
+      tasks_dir: r.tasksDir,
+      task_files: r.taskFiles || [],
+    };
+  },
 
-    case 'loom_converge': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      const round = positiveInt(args.round, 1);
-      const r = runConverge(abs, round, { worktreeRoot: args.worktree_root || null });
-      return {
-        ok: r.ok,
-        error: r.error || null,
-        errors: r.errors || [],
-        report: r.report,
-      };
-    }
+  loom_analyze_artifacts({ specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const r = runAnalyzeArtifacts(abs);
+    return { ok: r.ok, error: r.error || null, errors: r.errors || [], report: r.report };
+  },
 
-    case 'loom_omission_hunt': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-      const r = runOmissionHunt(abs, { worktreeRoot: args.worktree_root || null });
-      return {
-        ok: r.ok,
-        error: r.error || null,
-        errors: r.errors || [],
-        report: r.report,
-      };
-    }
+  loom_converge({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const round = positiveInt(args.round, 1);
+    const r = runConverge(abs, round, { worktreeRoot: args.worktree_root || null });
+    return { ok: r.ok, error: r.error || null, errors: r.errors || [], report: r.report };
+  },
 
-    case 'loom_verify_artifacts': {
-      if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
-      const abs = safeResolveSpecDir(projectRoot, specDir);
-       const r = verifyArtifacts({ specDir: abs, worktreeRoot: args.worktree_root || null });
-      return {
-        ok: r.ok,
-        errors: r.errors || [],
-        warnings: r.warnings || [],
-        spec_dir: r.specDir,
-      };
-    }
+  loom_omission_hunt({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const r = runOmissionHunt(abs, { worktreeRoot: args.worktree_root || null });
+    return { ok: r.ok, error: r.error || null, errors: r.errors || [], report: r.report };
+  },
 
-    default:
-      return { error: `Unknown tool: ${toolName}` };
-  }
+  loom_verify_artifacts({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const r = verifyArtifacts({ specDir: abs, worktreeRoot: args.worktree_root || null });
+    return { ok: r.ok, errors: r.errors || [], warnings: r.warnings || [], spec_dir: r.specDir };
+  },
+};
+
+export async function executeToolCall(toolName, args, sessionStore, sessionId) {
+  const handler = Object.hasOwn(TOOL_HANDLERS, toolName) ? TOOL_HANDLERS[toolName] : null;
+  if (!handler) return { error: `Unknown tool: ${toolName}` };
+  const specDir = sessionStore.resolveSpecDir(sessionId, args.spec_dir);
+  const projectRoot = sessionStore.resolveProjectRoot(sessionId, args.project_root);
+  return await handler({ args, specDir, projectRoot, sessionStore, sessionId });
 }

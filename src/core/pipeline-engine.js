@@ -24,9 +24,11 @@ import { runConverge } from '../../skills/loom-converge/scripts/converge.mjs';
 import { validateTraceabilityFile } from './traceability.js';
 import { validateRequirementsFile } from './requirements.js';
 import { validateRequirementIntent } from './requirement-intent.js';
+import { validateFrozenPacketsForComplexTasks } from './implementation-packets.js';
 import { validateQualityReport } from './quality-runner.js';
 import { validateFailureSignalReport } from './failure-signals.js';
 import { captureOwnershipBase, validateOwnership } from './ownership.js';
+import { checkDiffShortcuts } from './diff-quality.js';
 import { validateBlockingFindings, validateReviewReceipts } from './review-gates.js';
 import {
   loadWorkflow, pinWorkflowContract, validateActiveContract,
@@ -313,15 +315,25 @@ const ADVANCE_VALIDATORS = {
     })
   ),
   'requirements-intent-ready': ({ specDir }) => checkIntentReadiness(specDir, { required: true }),
-  'review-receipts-pass': ({ specDir, projectRoot, worktreeRoot, step }) => policyResult(
+  'review-receipts-pass': ({ specDir, projectRoot, worktreeRoot, step, workflow }) => policyResult(
     'review-receipts-pass', validateReviewReceipts({
       specDir, projectRoot: worktreeRoot || projectRoot, requiredReviewers: step?.required_reviewers,
       trustedPublicKey: process.env.LOOM_REVIEW_PUBLIC_KEY,
-      executionPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY
+      executionPublicKey: process.env.LOOM_RECEIPT_PUBLIC_KEY,
+      modelPolicy: workflow?.model_policy
     })
+  ),
+  'frozen-expectations-pass': ({ specDir }) => policyResult(
+    'frozen-expectations-pass', validateFrozenPacketsForComplexTasks(specDir)
   ),
   'diff-within-ownership': ({ specDir, projectRoot, worktreeRoot, store }) => policyResult(
     'diff-within-ownership', validateOwnership({
+      specDir, projectRoot: worktreeRoot || projectRoot,
+      baseCommit: store.read()?.metadata?.ownership_base_commit
+    })
+  ),
+  'diff-quality-pass': ({ specDir, projectRoot, worktreeRoot, store }) => policyResult(
+    'diff-quality-pass', checkDiffShortcuts({
       specDir, projectRoot: worktreeRoot || projectRoot,
       baseCommit: store.read()?.metadata?.ownership_base_commit
     })
@@ -589,6 +601,19 @@ export class PipelineEngine {
    * @param {{ dynamicSteps?: object[] }} [opts] AI 自主选择模式时传入
    * @returns {{ ok: boolean, state?: object, error?: string }}
    */
+  _resolveInitialBaseline(steps) {
+    const needsOwnership = steps.some(step =>
+      step.validators?.includes('diff-within-ownership') || step.validators?.includes('diff-quality-pass')
+    );
+    const root = this.worktreeRoot || this.projectRoot;
+    if (!needsOwnership && !existsSync(join(root, '.git'))) return undefined;
+    try { return captureOwnershipBase(root); }
+    catch (error) {
+      if (needsOwnership) throw error;
+      return undefined;
+    }
+  }
+
   initialize(pipelineType = null, { dynamicSteps } = {}) {
     const type = pipelineType || this.workflow?.defaults?.pipeline_type || 'feature';
     const version = this._readVersion();
@@ -610,12 +635,7 @@ export class PipelineEngine {
         const readiness = checkIntentReadiness(this.specDir);
         if (!readiness.ok) throw new Error(readiness.error);
       }
-      const needsOwnership = steps.some(step => step.validators?.includes('diff-within-ownership'));
-      const root = this.worktreeRoot || this.projectRoot;
-      if (needsOwnership || existsSync(join(root, '.git'))) {
-        try { baseCommit = captureOwnershipBase(root); }
-        catch (error) { if (needsOwnership) throw error; }
-      }
+      baseCommit = this._resolveInitialBaseline(steps);
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -660,7 +680,9 @@ export class PipelineEngine {
     const merged = [...enteredInOrder, ...newRemaining];
     try {
       validateActiveContract(state, merged);
-      if (merged.some(step => step.validators?.includes('diff-within-ownership')) && !state.metadata?.ownership_base_commit) {
+      if (merged.some(step =>
+        step.validators?.includes('diff-within-ownership') || step.validators?.includes('diff-quality-pass')
+      ) && !state.metadata?.ownership_base_commit) {
         throw new Error('Ownership gate requires an initialization baseline; cannot silently migrate older state');
       }
     } catch (error) {
@@ -677,17 +699,10 @@ export class PipelineEngine {
    * compressionConfirmed 为旧调用方保留，推进不依赖压缩确认。
    * @returns {{ ok: boolean, from?: string, to?: string, error?: string, missing?: string[] }}
    */
-  advance({ probe = false } = {}) {
-    const state = this.store.read();
-    if (!state) return { ok: false, error: 'Pipeline not initialized. Run: loom run --init', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
-
-    const current = state.current_stage;
-
-    // 失败状态不能自动推进
+  _checkAdvancePreconditions(state, steps, current) {
     if (current === 'failed') {
       return { ok: false, error: 'Pipeline is in failed state. Use: loom run --recover <stage>', hint: '执行 loom run --spec-dir <spec目录> --recover <阶段名> 从失败恢复' };
     }
-    const steps = this.getSteps();
     try { validateActiveContract(state, steps); }
     catch (error) { return { ok: false, error: error.message }; }
     if (!steps.some(step => step.id === current)) return { ok: false, error: `Active stage "${current}" is not declared in the pipeline` };
@@ -712,13 +727,41 @@ export class PipelineEngine {
       return { ok: false, error: `Stale handoff detected: ${details}`, hint: '相关事实已变化；重新读取源码/规格并刷新对应 handoff，无需恢复原始长对话。' };
     }
 
-    // 如果当前是 gate，必须由用户确认（不能自动跳过）
     if (this.isGate(current)) {
       return { ok: false, error: `Stage "${current}" is a human-approval gate. Use: loom run --approve`, hint: '执行 loom run --spec-dir <spec目录> --approve 通过审批门禁' };
     }
+    return null;
+  }
 
-    // 从 step 定义读当前阶段产物
-    const currentStep = steps.find(s => s.id === current);
+  _handleAdvanceRetry(current, validatorCheck, probe) {
+    if (validatorCheck.retry_target === 'executing') {
+      const readiness = checkIntentReadiness(this.specDir);
+      if (!readiness.ok) return readiness;
+    }
+    if (probe) return { ...validatorCheck, probe: true, retry: true };
+    this.store.transition(validatorCheck.retry_target, {
+      history: {
+        retry_from: current,
+        validator: validatorCheck.validator,
+        reason: validatorCheck.error,
+        status: 'retry'
+      },
+      data: {
+        ...(validatorCheck.convergence_round ? { convergence_round: validatorCheck.convergence_round } : {})
+      }
+    });
+    return {
+      ok: true,
+      from: current,
+      to: validatorCheck.retry_target,
+      retry: true,
+      validator: validatorCheck.validator,
+      convergence_round: validatorCheck.convergence_round,
+      reason: validatorCheck.error
+    };
+  }
+
+  _checkOutputsAndEvidence(currentStep, current) {
     const outputCheck = checkStageOutputs(this.specDir, currentStep?.outputs ?? []);
     if (!outputCheck.ok) {
       const reasons = [];
@@ -726,10 +769,31 @@ export class PipelineEngine {
       if (outputCheck.withPlaceholders.length > 0) reasons.push(`placeholders in: ${outputCheck.withPlaceholders.join(', ')}`);
       return { ok: false, error: `Stage "${current}" outputs incomplete: ${reasons.join('; ')}`, hint: `确保当前阶段的产物文件已创建且无 TBD/TODO/FIXME/XXX 占位符。缺失: ${outputCheck.missing.join(', ')}，有占位符: ${outputCheck.withPlaceholders.join(', ')}` };
     }
-
-    // 声明式 verdict 门禁（gate_verdict 在当前 step 声明）
     const evidenceCheck = checkStepEvidence(currentStep, current, this.specDir, this.worktreeRoot || this.projectRoot);
-    if (!evidenceCheck.ok) return evidenceCheck;
+    return evidenceCheck.ok ? null : evidenceCheck;
+  }
+
+  _completeTerminalStage(steps, state, current, probe) {
+    const finalEvidence = checkReviewedVerification(steps, state, this);
+    if (!finalEvidence.ok) return finalEvidence;
+    if (probe) return { ok: true, probe: true, complete: true, stage: current };
+    const completed = this.store.completeCurrentStage({ history: { terminal: true } });
+    if (!completed?.alreadyCompleted && current === 'verification') this._recordCompliance(current);
+    return { ok: true, complete: true, stage: current, alreadyComplete: completed?.alreadyCompleted === true };
+  }
+
+  advance({ probe = false } = {}) {
+    const state = this.store.read();
+    if (!state) return { ok: false, error: 'Pipeline not initialized. Run: loom run --init', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
+
+    const current = state.current_stage;
+    const steps = this.getSteps();
+    const blocked = this._checkAdvancePreconditions(state, steps, current);
+    if (blocked) return blocked;
+
+    const currentStep = steps.find(s => s.id === current);
+    const stepBlocked = this._checkOutputsAndEvidence(currentStep, current);
+    if (stepBlocked) return stepBlocked;
 
     const validatorCheck = runAdvanceValidators({
       stage: current,
@@ -737,38 +801,11 @@ export class PipelineEngine {
       specDir: this.specDir,
       projectRoot: this.projectRoot,
       worktreeRoot: this.worktreeRoot,
-      store: this.store
+      store: this.store,
+      workflow: this.workflow
     });
     if (!validatorCheck.ok) {
-      if (validatorCheck.retry_target) {
-        if (validatorCheck.retry_target === 'executing') {
-          const readiness = checkIntentReadiness(this.specDir);
-          if (!readiness.ok) return readiness;
-        }
-        if (probe) {
-          return { ...validatorCheck, probe: true, retry: true };
-        }
-        this.store.transition(validatorCheck.retry_target, {
-          history: {
-            retry_from: current,
-            validator: validatorCheck.validator,
-            reason: validatorCheck.error,
-            status: 'retry'
-          },
-          data: {
-            ...(validatorCheck.convergence_round ? { convergence_round: validatorCheck.convergence_round } : {})
-          }
-        });
-        return {
-          ok: true,
-          from: current,
-          to: validatorCheck.retry_target,
-          retry: true,
-          validator: validatorCheck.validator,
-          convergence_round: validatorCheck.convergence_round,
-          reason: validatorCheck.error
-        };
-      }
+      if (validatorCheck.retry_target) return this._handleAdvanceRetry(current, validatorCheck, probe);
       return validatorCheck;
     }
 
@@ -778,14 +815,7 @@ export class PipelineEngine {
 
     // 当前阶段产物完整后再判断是否有下一步，确保终止阶段也受 outputs/verdict 门禁约束。
     const next = this.nextStep(current);
-    if (!next) {
-      const finalEvidence = checkReviewedVerification(steps, state, this);
-      if (!finalEvidence.ok) return finalEvidence;
-      if (probe) return { ok: true, probe: true, complete: true, stage: current };
-      const completed = this.store.completeCurrentStage({ history: { terminal: true } });
-      if (!completed?.alreadyCompleted && current === 'verification') this._recordCompliance(current);
-      return { ok: true, complete: true, stage: current, alreadyComplete: completed?.alreadyCompleted === true };
-    }
+    if (!next) return this._completeTerminalStage(steps, state, current, probe);
 
     // 检查下一阶段的前置条件（requires 在 next step 声明）
     const preCheck = checkPreconditions(this.specDir, next.requires ?? []);
@@ -834,7 +864,7 @@ export class PipelineEngine {
     }
     const validatorCheck = runAdvanceValidators({
       stage: state.current_stage, step: currentStep, specDir: this.specDir,
-      projectRoot: this.projectRoot, worktreeRoot: this.worktreeRoot, store: this.store
+      projectRoot: this.projectRoot, worktreeRoot: this.worktreeRoot, store: this.store, workflow: this.workflow
     });
     if (!validatorCheck.ok) return validatorCheck;
     const approvalCheck = checkApprovalRequirements(this.specDir, currentStep);

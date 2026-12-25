@@ -1,5 +1,5 @@
-import { writeFileSync, existsSync, mkdirSync, lstatSync, linkSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { writeFileSync, existsSync, mkdirSync, lstatSync, linkSync, readdirSync, renameSync, unlinkSync, realpathSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import yaml from 'js-yaml';
 import { validateRequirementsFile } from './requirements.js';
@@ -54,6 +54,57 @@ function inputFingerprints(specDir, taskId, dependencies) {
   ]));
 }
 
+function normalizeBehaviorExpectation(behavior) {
+  const copy = { ...behavior };
+  delete copy.status;
+  return copy;
+}
+
+function traceabilityTaskMapping(specDir, requirementIds, behaviorIds) {
+  const tracePath = join(specDir, 'traceability.json');
+  if (!existsSync(tracePath)) return {};
+  const raw = JSON.parse(readPolicyArtifact(specDir, 'traceability.json').bytes.toString('utf8'));
+  const reqs = raw?.requirements || {};
+  const mapping = {};
+  for (const reqId of requirementIds) {
+    const entry = reqs[reqId];
+    if (!entry) continue;
+    const behaviors = {};
+    for (const behaviorId of behaviorIds) {
+      if (!behaviorId.startsWith(`${reqId}-B`)) continue;
+      const bEntry = entry.behaviors?.[behaviorId];
+      if (bEntry) {
+        behaviors[behaviorId] = Array.isArray(bEntry.tasks) ? [...bEntry.tasks].sort() : [];
+      }
+    }
+    mapping[reqId] = {
+      tasks: Array.isArray(entry.tasks) ? [...entry.tasks].sort() : [],
+      behaviors,
+    };
+  }
+  return mapping;
+}
+
+function expectationsFingerprints(specDir, taskId, fm, behaviorDefs, intents) {
+  const sourceFiles = listRequirementSourceFiles(specDir);
+  const sources = Object.fromEntries(sourceFiles.map(path => [
+    path, existsSync(join(specDir, path)) ? readPolicyArtifact(specDir, path).sha256 : null
+  ]));
+  return {
+    task_id: taskId,
+    task_file_sha256: readPolicyArtifact(specDir, `tasks/${taskId}.md`).sha256,
+    requirement_ids: fm.requirements,
+    obligation_ids: fm.behavior_ids,
+    allowed_files: fm.owns,
+    read_only_files: fm.reads.filter(path => !fm.owns.includes(path)),
+    required_commands: fm.verification_commands,
+    behaviors: behaviorDefs.map(normalizeBehaviorExpectation),
+    intent: intents,
+    traceability_tasks: traceabilityTaskMapping(specDir, fm.requirements, fm.behavior_ids),
+    sources,
+  };
+}
+
 function packetBody(specDir, taskId) {
   const fm = taskFrontmatter(readPolicyArtifact(specDir, `tasks/${taskId}.md`).bytes.toString('utf8'));
   if (fm.id !== undefined && fm.id !== taskId) throw new Error('Task frontmatter id does not match its filename');
@@ -83,6 +134,7 @@ function packetBody(specDir, taskId) {
   const intents = Object.fromEntries(fm.requirements.filter(id => byId.get(id).intent).map(id => [id, byId.get(id).intent]));
   for (const dep of fm.depends_on) readPolicyArtifact(specDir, `tasks/${dep.replace(/\.md$/, '')}.md`);
   const fingerprints = inputFingerprints(specDir, taskId, fm.depends_on);
+  const expectations = expectationsFingerprints(specDir, taskId, fm, behaviorDefs, intents);
   return {
     schema_version: 2, task_id: taskId, spec_dir: specDir,
     obligation_ids: fm.behavior_ids, requirement_ids: fm.requirements,
@@ -100,6 +152,7 @@ function packetBody(specDir, taskId) {
     verification_readiness: fm.verification_commands.length ? 'declared-not-executed' : 'requires-project-commands',
     behaviors: behaviorDefs, intent: intents,
     input_fingerprints: fingerprints, inputs_sha256: sha256(canonicalJSON(fingerprints)),
+    expectations_sha256: sha256(canonicalJSON(expectations)),
     assurance: 'declared-input-and-payload-integrity-not-semantic-verification',
     authenticated: false, semantic_verification: 'not_performed'
   };
@@ -136,7 +189,8 @@ export function generateImplementationPacket(specDir, taskId, { force = false } 
   } catch (error) { return { ok: false, error: error.message }; }
 }
 
-export function validateImplementationPacket(specDir, taskId, errors = []) {
+export function validateImplementationPacket(specDir, taskId, errors = [], { expectationsOnly = false } = {}) {
+  let expectationsSha = null;
   try {
     taskIdentifier(taskId);
     specDir = realpathSync(resolve(specDir));
@@ -148,7 +202,52 @@ export function validateImplementationPacket(specDir, taskId, errors = []) {
     if (typeof created_at !== 'string' || !Number.isFinite(Date.parse(created_at))) throw new Error('Invalid packet creation timestamp');
     if (packet_sha256 !== sha256(canonicalJSON({ ...body, created_at }))) throw new Error('Implementation packet payload hash mismatch');
     const current = packetBody(specDir, taskId);
-    if (canonicalJSON(body) !== canonicalJSON(current)) throw new Error('Implementation packet is stale or differs from its declared inputs');
+    expectationsSha = current.expectations_sha256;
+    if (expectationsOnly) {
+      if (typeof body.expectations_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.expectations_sha256)) {
+        throw new Error('Implementation packet missing expectations_sha256; regenerate with --freeze --force');
+      }
+      if (body.expectations_sha256 !== current.expectations_sha256) {
+        throw new Error('Frozen expectations changed since packet was frozen');
+      }
+    } else if (canonicalJSON(body) !== canonicalJSON(current)) {
+      throw new Error('Implementation packet is stale or differs from its declared inputs');
+    }
   } catch (error) { errors.push(error.message); }
-  return { ok: errors.length === 0, errors };
+  return {
+    ok: errors.length === 0,
+    errors,
+    ...(expectationsOnly ? { mode: 'expectations', expectations_sha256: expectationsSha } : {}),
+  };
+}
+
+export function validateImplementationExpectations(specDir, taskId, errors = []) {
+  return validateImplementationPacket(specDir, taskId, errors, { expectationsOnly: true });
+}
+
+export function validateFrozenPacketsForComplexTasks(specDir) {
+  const errors = [];
+  const checkedTasks = [];
+  try {
+    const absSpecDir = realpathSync(resolve(specDir));
+    const tasksDir = join(absSpecDir, 'tasks');
+    if (!existsSync(tasksDir)) return { ok: true, errors, checked_tasks: checkedTasks };
+    const taskFiles = readdirSync(tasksDir)
+      .filter(name => /^T\d+\.md$/i.test(name))
+      .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+    for (const file of taskFiles) {
+      const taskId = basename(file, '.md');
+      const fm = taskFrontmatter(readPolicyArtifact(absSpecDir, `tasks/${file}`).bytes.toString('utf8'));
+      if (fm.complexity !== 'medium' && fm.complexity !== 'high') continue;
+      checkedTasks.push(taskId);
+      const taskErrors = [];
+      const check = validateImplementationExpectations(absSpecDir, taskId, taskErrors);
+      if (!check.ok) {
+        errors.push(`${taskId} (${fm.complexity}): ${taskErrors.join('; ')}`);
+      }
+    }
+  } catch (error) {
+    errors.push(error.message);
+  }
+  return { ok: errors.length === 0, errors, checked_tasks: checkedTasks };
 }

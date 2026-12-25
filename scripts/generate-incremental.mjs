@@ -96,6 +96,17 @@ const SCRIPTS = [
       'scripts/lib/generate-check.mjs',
     ],
   },
+  {
+    name: 'generate-implementer-prompt',
+    cmd: 'node scripts/generate-implementer-prompt.mjs',
+    inputs: [
+      'config/implementer-prompt.schema.json',
+      'scripts/generate-implementer-prompt.mjs',
+      'scripts/lib/implementer-prompt-guidance.mjs',
+      'skills/loom-subagent-driven-development/implementer-prompt.md',
+      'scripts/lib/generate-check.mjs',
+    ],
+  },
 ];
 
 // ── 工具函数 ─────────────────────────────────────────────────────────────
@@ -190,7 +201,7 @@ for (const script of SCRIPTS) {
     execSync(script.cmd, { cwd: ROOT, stdio: 'inherit' });
     cache[script.name] = currentHash;
     ranCount++;
-  } catch (err) {
+  } catch {
     console.error(`  ✘ ${script.name} — FAILED`);
     // 不更新缓存，下次强制重跑
     process.exit(1);

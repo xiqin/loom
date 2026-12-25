@@ -4,9 +4,11 @@ import { buildImplementationPacket, generateImplementationPacket, validateImplem
 import { generateRequirementsFile, validateRequirementsFile } from '../core/requirements.js';
 import { captureRequirementSource, compareRequirementIntents, resolveIntentDirectory } from '../core/requirement-intent.js';
 
-function taskPacket(specDir, { task, freeze, check, force }) {
-  if (freeze && check) throw new Error('Choose either --freeze or --check');
+function taskPacket(specDir, { task, freeze, check, checkExpectations, force }) {
+  const modeCount = [Boolean(freeze), Boolean(check), Boolean(checkExpectations)].filter(Boolean).length;
+  if (modeCount > 1) throw new Error('Choose at most one of --freeze, --check, or --check-expectations');
   if (force && !freeze) throw new Error('--force requires --freeze');
+  if (checkExpectations) return validateImplementationPacket(specDir, task, [], { expectationsOnly: true });
   if (check) return validateImplementationPacket(specDir, task);
   if (freeze) return generateImplementationPacket(specDir, task, { force });
   return buildImplementationPacket(specDir, task);

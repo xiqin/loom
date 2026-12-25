@@ -35,7 +35,12 @@ invalidates prior approvals and evidence rather than silently updating them.
 - `examples`: two or three distinct nonempty real files, purpose and rule references.
 - `exceptions`: explicit human-rule records, not machine-check bypasses.
 
-Categories are lint, format, typecheck, test, security and architecture.
+Required categories are `lint`, `format`, `typecheck`, `test`, `security` and
+`architecture` (each must have checks or one explicit `not_applicable` reason).
+`mutation` is an optional category for project-native mutation testing tools
+(such as Stryker or mutmut): it may be omitted without a `not_applicable` entry
+(leaving mutation testing `not_assessed`), but cannot declare both checks and a
+`not_applicable` reason.
 At least one actual check and human-maintainability rule are required. A
 profile describes commands and their limits; it does not prove that an
 arbitrary command sufficiently implements its declared category. Review tool

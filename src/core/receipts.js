@@ -4,6 +4,7 @@ import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'nod
 import { execSync } from 'node:child_process';
 import { captureCodeSnapshot } from './code-snapshot.js';
 import { validateReceiptContract } from './receipt-contract.js';
+import { normalizeModelIdentity } from './model-identity.js';
 import { readPolicyArtifact } from './policy-artifacts.js';
 import { parseVerdict } from './report-verdict.js';
 
@@ -126,12 +127,20 @@ function receiptGitBinding(projectRoot, gitBinding) {
   };
 }
 
-export function buildReceipt({ kind, stage, taskId, verdict, actor, specDir, artifacts = [], behaviors = [], requirements = [], evidence = [], projectRoot, gitBinding = true, execution, snapshot, review, resolvedFindings }) {
+export function buildReceipt({ kind, stage, taskId, verdict, actor, specDir, artifacts = [], behaviors = [], requirements = [], evidence = [], projectRoot, gitBinding = true, execution, snapshot, review, resolvedFindings, executedBy, reviewedBy }) {
   const errors = [];
   if (!VALID_KINDS.has(kind)) errors.push(`Invalid receipt kind: ${kind}`);
   if (!stage) errors.push('Receipt requires stage');
   if (verdict && !VALID_VERDICTS.has(verdict)) errors.push(`Invalid verdict: ${verdict}`);
   if (taskId && !/^T\d+$/.test(taskId)) errors.push(`Invalid task_id: ${taskId}`);
+  let normalizedExecutedBy;
+  let normalizedReviewedBy;
+  try {
+    normalizedExecutedBy = normalizeModelIdentity(executedBy, 'executed_by');
+    normalizedReviewedBy = normalizeModelIdentity(reviewedBy, 'reviewed_by');
+  } catch (error) {
+    errors.push(error.message);
+  }
   validateEvidence({ kind, verdict, evidence }, resolve(specDir || process.cwd()), errors, 'Receipt');
   const artifactFingerprints = fingerprintArtifacts(artifacts, specDir, errors);
   const gitBindingFields = receiptGitBinding(projectRoot, gitBinding);
@@ -139,6 +148,8 @@ export function buildReceipt({ kind, stage, taskId, verdict, actor, specDir, art
     ...(execution ? { schema_version: 2, execution, snapshot } : {}),
     ...(review ? { schema_version: 3, review, snapshot } : {}),
     ...(resolvedFindings ? { resolved_findings: resolvedFindings } : {}),
+    ...(normalizedExecutedBy ? { executed_by: normalizedExecutedBy } : {}),
+    ...(normalizedReviewedBy ? { reviewed_by: normalizedReviewedBy } : {}),
     kind,
     stage,
     task_id: taskId || undefined,

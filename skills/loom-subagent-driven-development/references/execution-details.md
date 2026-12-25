@@ -35,9 +35,12 @@
 
 ```text
 读取 plan -> 对每个 task:
-  派发 implementer(首次实现)
-  -> 派发 combined reviewer
-  -> reviewer FAIL 时提取修复指令并派发 implementer(修复模式)
+  (可选 model_policy) 校验档位准入与 prompt_variant（身份未知时按 unmapped 沿用当前模型放行）
+  medium/high 任务开工前冻结 implementation packet
+  -> 派发 implementer(首次实现，按档位选 full / concise)
+  -> medium/high 任务强制执行 acceptance-tester(实现后黑盒 public API，禁止改生产码)
+  -> 派发 combined reviewer(核对 --check-expectations、异构模型身份、DI 异味)
+  -> acceptance-tester / reviewer FAIL 时：达到 escalate_after_failures 则升级档位重做，否则提取修复指令派发 implementer(修复模式)
   -> reviewer PASS 后进入下一个 task
 全部 task PASS:
   派发 test-reporter
@@ -61,7 +64,8 @@
 
 派发前读取并填充：
 
-- `implementer-prompt.md`
+- `implementer-prompt.md`（或 `model_policy` 指定 `prompt_variant: concise` 时使用同源生成的 `implementer-prompt.concise.md`）
+- `acceptance-tester-prompt.md`（`medium` / `high` 任务必用）
 - `combined-reviewer-prompt.md`
 - `test-reporter-prompt.md`
 

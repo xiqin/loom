@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xiqin/loom/config/implementer-prompt.schema.json",
+  "title": "loom Implementer Prompt Contract",
+  "description": "Single source for shared implementer hard redlines and the concise prompt variant.",
+  "version": 1,
+  "maxConciseLines": 45,
+  "hardRedlines": [
+    {
+      "id": "owns-only",
+      "full": "只修改当前 task frontmatter `owns` 声明的路径；读取 `reads` 或前置 handoff 后必须核对当前源码，冲突时返回 `NEEDS_CONTEXT`。",
+      "concise": "只改 `owns` 内文件；handoff 与源码冲突返回 `NEEDS_CONTEXT`。"
+    },
+    {
+      "id": "contract-compliance",
+      "full": "对 `medium` / `high` 任务严格遵守 `## 接口契约`、`## 参考实现`、`## 已定决策`、`## 禁止项` 与 `## 失败路径`；契约冲突时返回 `NEEDS_CONTEXT`，禁止自行偏离。",
+      "concise": "严格按 task 契约与步骤实现；契约冲突立即返回 `NEEDS_CONTEXT`，不擅自改边界。"
+    },
+    {
+      "id": "test-after-no-di-damage",
+      "full": "先实现再重构再写持久化行为测试；禁止为测试目的给生产代码新增构造参数、接口或仅测试方法（文件 I/O 用真实临时目录）。",
+      "concise": "先实现→重构→持久化行为测试；不为测试加生产构造参数或接口（文件 I/O 用临时目录）。"
+    },
+    {
+      "id": "no-shortcuts",
+      "full": "禁止留存 `TODO/FIXME`、空 `catch`、`it.skip/only`、`debugger` 或大段注释代码；每个 `behavior_ids` 补齐 `traceability.json` 的 behavior 级 `tests` 与 `evidence`。",
+      "concise": "清零 TODO、空 catch、skip/only、debugger；补齐 `traceability.json` behavior 级 `tests` 与 `evidence`。"
+    },
+    {
+      "id": "honest-identity-and-expectations",
+      "full": "存在冻结实现包时运行 `loom intent packet --check-expectations` 核对判据；handoff 中可选 `executed_by` 未知时写 `source: \"unknown\", model: null`，禁止伪造模型名。",
+      "concise": "有冻结包时跑 `--check-expectations`；写 `handoffs/TN.json`（未知模型写 `source: \"unknown\", model: null`）。"
+    }
+  ],
+  "conciseWorkflow": [
+    "读取当前 `tasks/TN.md`、`subagent-context.md` 与前置 `handoffs/`，核对涉及源码后再动手。",
+    "仅实现 `requirements` 与 `behavior_ids` 覆盖的行为；修复模式只修修复指令列出的阻塞项。",
+    "实现完成后先整理重复和命名，再针对 public 边界编写持久化行为测试并运行项目验证命令。",
+    "更新 `traceability.json`（behavior 级 `tests` + `evidence`），写入 `handoffs/TN.json`。",
+    "输出变更文件、验证命令结果与最终状态：`DONE` / `DONE_WITH_CONCERNS` / `NEEDS_CONTEXT` / `BLOCKED`。"
+  ],
+  "conciseExample": {
+    "good": "test('writes config', () => { const dir = mkdtempSync(...); saveConfig(dir, cfg); expect(read(dir)).toEqual(cfg); });",
+    "bad": "function saveConfig(dir, cfg, fsImpl = fs) {} // 禁止仅为测文件 I/O 新增生产参数"
+  }
+}

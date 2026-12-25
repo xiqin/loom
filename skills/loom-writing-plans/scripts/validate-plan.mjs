@@ -1,20 +1,107 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { extractRequirementIds, validateRequirementsFile } from '../../../src/core/requirements.js';
 import { validateTraceabilityFile } from '../../../src/core/traceability.js';
 import {
-  parseTaskMetadata, taskStringList, normalizeTaskId, analyzeTaskDependencies, pathOverlaps
+  parseTaskMetadata, taskStringList, normalizeTaskId, analyzeTaskDependencies, pathOverlaps,
+  TASK_COMPLEXITY_LEVELS, complexityRank, evaluateComplexityFloor
 } from '../../../src/core/task-scheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
 const PLACEHOLDER_RE = /\b(TBD|TODO|implement later|fill in details|Similar to Task N|add appropriate error handling)\b/i;
 
+const CONTRACT_SECTIONS = [
+  { key: 'interface', label: '接口契约 / Interface Contract', heading: /^#{2,3}\s*(?:接口契约|Interface\s+Contract)(?:\s|$)/i },
+  { key: 'reference', label: '参考实现 / Reference Implementation', heading: /^#{2,3}\s*(?:参考实现|Reference\s+Implementation)(?:\s|$)/i },
+  { key: 'decisions', label: '已定决策 / Fixed Decisions', heading: /^#{2,3}\s*(?:已定决策|实现决策|Fixed\s+Decisions|Implementation\s+Decisions)(?:\s|$)/i },
+  { key: 'prohibitions', label: '禁止项 / Prohibitions', heading: /^#{2,3}\s*(?:禁止项|Prohibitions|Do\s+Not)(?:\s|$)/i },
+  { key: 'failures', label: '失败路径 / Failure Paths', heading: /^#{2,3}\s*(?:失败路径|Failure\s+Paths)(?:\s|$)/i },
+];
+
+const NO_REFERENCE_EXEMPTION_RE = /(?:无现有同层参考|无参考实现|新建独立模块|no\s+existing\s+reference|greenfield)/i;
+const ABSTRACTION_SIGNAL_RE = /(?:\binterface\s+[A-Z]|\babstract\s+class\b|\bconstructor\s*\(|新增构造参数|新增接口|新增抽象)/;
+const PRODUCTION_RATIONALE_RE = /(?:生产调用方|业务理由|业务场景|真实调用方|production\s+caller|business\s+rationale|business\s+reason|不新增.*抽象|no\s+new\s+abstraction)/i;
+
+function inferProjectRoot(specDir, explicitProjectRoot) {
+  if (explicitProjectRoot) return resolve(explicitProjectRoot);
+  const abs = resolve(specDir);
+  const parentName = basename(dirname(abs)).toLowerCase();
+  if (parentName === 'specs' || parentName === 'qa') return dirname(dirname(abs));
+  return dirname(abs);
+}
+
+function loadWorkflowThresholds(projectRoot) {
+  try {
+    const workflowPath = join(projectRoot, '.loom', 'workflow.yaml');
+    if (!existsSync(workflowPath)) return {};
+    const parsed = yaml.load(readFileSync(workflowPath, 'utf8'));
+    const floor = parsed?.defaults?.complexity_floor;
+    if (!floor || typeof floor !== 'object' || Array.isArray(floor)) return {};
+    return {
+      ...(Number.isInteger(floor.max_low_owns) ? { maxLowOwns: floor.max_low_owns } : {}),
+      ...(Number.isInteger(floor.min_medium_depends_on) ? { minMediumDependsOn: floor.min_medium_depends_on } : {}),
+      ...(Number.isInteger(floor.max_low_behaviors) ? { maxLowBehaviors: floor.max_low_behaviors } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function stripFrontmatter(content) {
+  const opening = content.match(/^\uFEFF?---[ \t]*\r?\n/);
+  if (!opening) return content;
+  const remainder = content.slice(opening[0].length);
+  const closing = remainder.match(/^---[ \t]*(?:\r?\n|$)/m);
+  return closing ? remainder.slice(closing.index + closing[0].length) : content;
+}
+
+function extractSectionBody(body, headingRe) {
+  const lines = body.split(/\r?\n/);
+  let start = -1;
+  let level = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (headingRe.test(lines[i])) {
+      start = i + 1;
+      level = (lines[i].match(/^(#+)/)?.[1] || '##').length;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const out = [];
+  for (let i = start; i < lines.length; i++) {
+    const heading = lines[i].match(/^(#{1,6})\s+/);
+    if (heading && heading[1].length <= level) break;
+    out.push(lines[i]);
+  }
+  return out.join('\n').replace(/<!--[\s\S]*?-->/g, '').trim();
+}
+
+function extractReferencePaths(sectionBody) {
+  const paths = [];
+  for (const match of sectionBody.matchAll(/`([^`\r\n]+)`/g)) {
+    const raw = match[1].trim();
+    if (!raw || /\s/.test(raw) || /^[a-z]+:\/\//i.test(raw)) continue;
+    const filePath = raw.split('#')[0].replace(/:\d+(?::\d+)?$/, '').trim();
+    if (!filePath || (!filePath.includes('/') && !filePath.includes('\\') && !/\.[A-Za-z0-9]+$/.test(filePath))) {
+      continue;
+    }
+    paths.push(filePath);
+  }
+  return [...new Set(paths)];
+}
+
 export function validatePlan(options = {}) {
   const specDir = options.specDir || process.cwd();
+  const projectRoot = inferProjectRoot(specDir, options.projectRoot);
+  const complexityThresholds = {
+    ...loadWorkflowThresholds(projectRoot),
+    ...(options.complexityThresholds || {}),
+  };
   const planPath = options.plan || join(specDir, 'plan.md');
   const tasksDir = options.tasksDir || join(specDir, 'tasks');
   const errors = [];
@@ -71,7 +158,10 @@ export function validatePlan(options = {}) {
     const name = basename(taskFile);
     const content = readFileSync(taskFile, 'utf8');
     checkNoPlaceholders(`tasks/${name}`, content, errors);
-    const metadata = checkTaskFile(name, content, errors, specRequirementIds, mappedRequirementIds, behaviorIdsByRequirement, mappedBehaviorIds);
+    const metadata = checkTaskFile(
+      name, content, errors, warnings, specRequirementIds, mappedRequirementIds,
+      behaviorIdsByRequirement, mappedBehaviorIds, { projectRoot, complexityThresholds }
+    );
     taskMetadata.push(metadata);
     if (planTaskRefs.size > 0 && !planTaskRefs.has(name.toUpperCase())) {
       errors.push(`plan.md Task overview does not reference tasks/${name}`);
@@ -99,7 +189,10 @@ export function validatePlan(options = {}) {
   return { ok: errors.length === 0, errors, warnings, planPath, tasksDir, taskFiles };
 }
 
-function checkTaskFile(name, content, errors, specRequirementIds, mappedRequirementIds, behaviorIdsByRequirement, mappedBehaviorIds) {
+function checkTaskFile(
+  name, content, errors, warnings, specRequirementIds, mappedRequirementIds,
+  behaviorIdsByRequirement, mappedBehaviorIds, { projectRoot, complexityThresholds } = {}
+) {
   const taskId = normalizeTaskId(name);
   const metadata = { id: taskId, name, file: `tasks/${name}`, owns: [], reads: [], depends_on: [], behavior_ids: [] };
   const required = [
@@ -161,7 +254,72 @@ function checkTaskFile(name, content, errors, specRequirementIds, mappedRequirem
     if (!/^REQ-\d{3,}-B\d{2,}$/.test(id)) errors.push(`tasks/${name} has invalid behavior id ${id}`);
     else if (knownBehaviorIds.size > 0 && !knownBehaviorIds.has(id)) errors.push(`tasks/${name} references unknown behavior ${id}`);
   }
+
+  const body = stripFrontmatter(content);
+  const declaredComplexity = frontmatter.complexity;
+  if (declaredComplexity) {
+    if (!TASK_COMPLEXITY_LEVELS.includes(declaredComplexity)) {
+      errors.push(
+        `tasks/${name} complexity "${declaredComplexity}" must be one of: ${TASK_COMPLEXITY_LEVELS.join(', ')}`
+      );
+    } else {
+      const floor = evaluateComplexityFloor(
+        { ...frontmatter, owns: metadata.owns, depends_on: metadata.depends_on, behavior_ids: metadata.behavior_ids },
+        body,
+        complexityThresholds
+      );
+      if (complexityRank(declaredComplexity) < complexityRank(floor.minComplexity)) {
+        errors.push(
+          `tasks/${name} complexity "${declaredComplexity}" is below required minimum "${floor.minComplexity}" (${floor.reasons.join('; ')})`
+        );
+      }
+      if (declaredComplexity === 'medium' || declaredComplexity === 'high') {
+        checkContractSections(name, body, errors, warnings, projectRoot);
+      }
+    }
+  }
   return metadata;
+}
+
+function checkContractSections(name, body, errors, warnings, projectRoot) {
+  const sections = {};
+  for (const section of CONTRACT_SECTIONS) {
+    const sectionBody = extractSectionBody(body, section.heading);
+    if (sectionBody === null) {
+      errors.push(`tasks/${name} (${section.key}) requires section "${section.label}" for medium/high complexity`);
+    } else if (!sectionBody) {
+      errors.push(`tasks/${name} section "${section.label}" must not be empty`);
+    } else {
+      sections[section.key] = sectionBody;
+    }
+  }
+
+  if (sections.reference) {
+    const refPaths = extractReferencePaths(sections.reference);
+    if (refPaths.length === 0 && !NO_REFERENCE_EXEMPTION_RE.test(sections.reference)) {
+      errors.push(
+        `tasks/${name} section "参考实现 / Reference Implementation" must cite an existing project file path in backticks or state why no reference exists`
+      );
+    }
+    for (const refPath of refPaths) {
+      const normalized = refPath.replace(/\\/g, '/');
+      if (isAbsolute(refPath) || /^[A-Za-z]:/.test(refPath) || normalized.split('/').includes('..')) {
+        errors.push(`tasks/${name} reference path must be a safe project-relative path: ${refPath}`);
+        continue;
+      }
+      if (projectRoot && !existsSync(resolve(projectRoot, normalized))) {
+        errors.push(`tasks/${name} reference implementation path does not exist: ${refPath}`);
+      }
+    }
+  }
+
+  if (sections.interface && sections.decisions && ABSTRACTION_SIGNAL_RE.test(sections.interface)) {
+    if (!PRODUCTION_RATIONALE_RE.test(sections.decisions)) {
+      warnings.push(
+        `tasks/${name} interface contract introduces a new interface/abstraction/constructor parameter without stating its production caller and business rationale in Fixed Decisions`
+      );
+    }
+  }
 }
 
 function checkBehaviorTaskClosure(behaviorIdsByRequirement, mappedBehaviorIds, errors) {

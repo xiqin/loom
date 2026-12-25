@@ -10,6 +10,11 @@ import {
   renderReviewSummary,
   renderReviewDimensions,
 } from './lib/review-guidance.mjs';
+import {
+  readImplementerPromptContract,
+  renderConciseImplementerPrompt,
+  renderImplementerRedlines,
+} from './lib/implementer-prompt-guidance.mjs';
 
 /** @typedef {{id: string, sourceFile: string, outputPath: string}} TemplateRecord */
 /** @typedef {{id: string, heading: string, content: string, injectTo: string[]}} SharedRule */
@@ -18,6 +23,8 @@ const reviewOpen = '<!-- loom:generate:review-summary -->';
 const reviewClose = '<!-- /loom:generate:review-summary -->';
 const dimensionOpen = '<!-- loom:generate:review-dimensions -->';
 const dimensionClose = '<!-- /loom:generate:review-dimensions -->';
+const redlinesOpen = '<!-- loom:generate:implementer-redlines -->';
+const redlinesClose = '<!-- /loom:generate:implementer-redlines -->';
 
 /** @param {string} text @param {string} open @param {string} close */
 function generatedSection(text, open, close) {
@@ -156,10 +163,40 @@ export function checkGuidance(root) {
       if (pattern.test(read(file))) errors.push(`Known contradictory guidance returned: ${file}`);
     }
   };
+  const checkImplementerPrompts = () => {
+    const contract = readImplementerPromptContract(
+      qualityPath(root, 'config/implementer-prompt.schema.json')
+    );
+    checked.add('config/implementer-prompt.schema.json');
+    section(
+      'skills/loom-subagent-driven-development/implementer-prompt.md',
+      redlinesOpen,
+      redlinesClose,
+      renderImplementerRedlines(contract)
+    );
+    const conciseFile = 'skills/loom-subagent-driven-development/implementer-prompt.concise.md';
+    const expectedConcise = renderConciseImplementerPrompt(contract).replace(/\r\n/g, '\n');
+    const actualConcise = read(conciseFile);
+    if (actualConcise !== expectedConcise) {
+      errors.push(`Generated guidance is stale: ${conciseFile}`);
+    }
+    const lineCount = actualConcise.trimEnd().split('\n').length;
+    if (lineCount > contract.maxConciseLines) {
+      errors.push(
+        `Concise implementer prompt exceeds ${contract.maxConciseLines} lines: ${lineCount}`
+      );
+    }
+    for (const item of contract.hardRedlines) {
+      if (!actualConcise.includes(`[${item.id}]`)) {
+        errors.push(`Concise implementer prompt missing hard redline: ${item.id}`);
+      }
+    }
+  };
   try {
     checkReview();
     checkTemplates();
     checkSharedRules();
+    checkImplementerPrompts();
     checkKnownClaims();
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));

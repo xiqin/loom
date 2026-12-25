@@ -61,9 +61,28 @@ user-invocable: true
 
 详细状态处理、执行循环和红线见 `references/execution-details.md`。派发前必须读取相关 prompt 模板：
 
-- `implementer-prompt.md`
+- `implementer-prompt.md`（标准/强档位完整版）或 `implementer-prompt.concise.md`（配置了 `model_policy` 且当前档位 `prompt_variant: concise` 时使用，与完整版同源生成）
+- `acceptance-tester-prompt.md`（`medium` / `high` 任务实现后独立黑盒验收测试，禁止修改生产代码）
 - `combined-reviewer-prompt.md`
 - `test-reporter-prompt.md`
+
+## 模型策略与升级梯度（可选用户配置）
+
+若 `.loom/workflow.yaml` 配置了 `model_policy`（未配置时此段不生效，保持现有默认行为）：
+
+1. **派发前档位检查**：
+   - 模型身份已知（`source: "host"` 或 `"declared"`）且其档位 `allowed_complexity` 不包含当前 task 复杂度 → **阻断派发**，提示用户升级模型或按互斥 `owns` 拆分任务（不可制造重叠 `owns`）。
+   - 模型身份未知（宿主未提供且未显式声明，`source: "unknown"`）→ **放行并使用 agent 当前模型**，按 `model_policy.unmapped` 档位套用 `prompt_variant` 与重试阈值，并在 handoff/task-state 中记录 `source: "unknown", model: null`，禁止猜测或自报模型名。
+2. **指令变体选择**：按当前档位的 `prompt_variant` 读取 `implementer-prompt.concise.md` 或 `implementer-prompt.md`。
+3. **失败升级梯度**：同一 task 连续被 `acceptance-tester` 或 `reviewer` 判 FAIL 的次数达到当前档位 `escalate_after_failures` 时，若存在更高档位（`light → standard → strong`），**升级到更高档位模型重做该 task**，而不是继续在弱模型上重试到熔断；若宿主无法切换模型或已处于最高档位，暂停并提示用户或进入下方熔断处理。
+4. **异构审查**：当 `model_policy.review.require_different_model` 包含当前 task 复杂度时，`reviewer` 模型须不同于 `implementer`（已知同模型则阻断，不降级为自审 PASS；身份未知时放行并显式标注 `model_independence: "unverified"`）。
+
+## 中高复杂度任务冻结与独立验收
+
+对 `complexity` 为 `medium` 或 `high` 的任务：
+
+1. **开工前冻结判据**：进入实现前必须先生成并冻结 `specs/<date+feature>/implementation-packets/TN.json`（`loom intent packet --spec-dir <specDir> --task TN --freeze`）；实现完成后用 `--check-expectations` 核对冻结预期未被改写。
+2. **实现后强制独立黑盒验收**：实现者完成实现、重构与自写测试后，必须按 `acceptance-tester-prompt.md` 执行实现后独立黑盒验收（仅调用 public API，不看实现者测试，严禁修改生产代码）。验收失败视为 BLOCKER，回流 implementer 修复模式。
 
 ## 熔断配置
 
@@ -126,18 +145,20 @@ loom tasks --spec-dir specs/<date+feature>
        → 停止当前 task，等待用户指示，禁止自动重试超时任务
      
      处理状态：
-       DONE / DONE_WITH_CONCERNS → 继续派发 reviewer
-       NEEDS_CONTEXT             → 补充上下文后重新派发，不计入 retry_count
+       DONE / DONE_WITH_CONCERNS → medium/high 先执行 acceptance-tester（黑盒 public API，不改生产码）；PASS 后继续派发 reviewer
+       NEEDS_CONTEXT             → 补充上下文（或由规划者更新契约并重冻结 packet）后重新派发，不计入 retry_count
        BLOCKED                   → 上报用户，等待解除后继续，不计入 retry_count
      
-     派发 combined reviewer
+     派发 combined reviewer（核对 --check-expectations、断言口径、DI 异味与 acceptance-tester 上报）
      
      若 reviewer PASS：
        → 进入下一个 task
      
-     若 reviewer FAIL：
+     若 acceptance-tester 或 reviewer FAIL：
        retry_count += 1
-       若 retry_count > max_retries：
+       若已配置 model_policy 且达到当前档位 escalate_after_failures 且存在更高档位：
+         → 升级到更高档位模型重做当前 task（宿主无法切换时暂停提示用户）
+       否则若 retry_count > max_retries：
          → 触发熔断（见"熔断处理"）
        否则：
          → 提取修复指令，派发 implementer（修复模式），回到 LOOP 顶部

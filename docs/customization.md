@@ -161,6 +161,20 @@ selection_rules:
       steps: [planning, approved, executing, verification]
 ```
 
+### 用户自定义 `model_policy` 与复杂度下限
+
+可在 `.loom/workflow.yaml` 中按需配置 `defaults.complexity_floor` 与 `model_policy`（Loom 不内置任何模型名；未配置时功能关闭，不影响既有流程）：
+
+- `defaults.complexity_floor`：覆盖 `validate-plan` 的默认复杂度下限（默认 `owns > 2`、`depends_on >= 2`、`behavior_ids > 3` 或含 `UNKNOWN` 至少 `medium`；`touches_public_api: true` 或 `security_sensitive: true` 至少 `high`）。`medium` / `high` 任务必填五节契约与实现后独立黑盒验收（`acceptance-tester-prompt.md`，禁止修改生产代码）。
+- `model_policy`（完整结构见 `config/model-policy.schema.json` 与 `templates/workflow.yaml` 注释示例）：
+  - `unmapped`（必填）：未登记模型或宿主拿不到模型身份时的兜底档位（未知身份按当前模型放行并记录 `source: "unknown", model: null`，不伪造模型名）。
+  - `models`：支持 `*` 通配的模型到档位（`light` / `standard` / `strong`）映射。
+  - `profiles`：按档位配置 `prompt_variant`（`concise` / `full`，由 `config/implementer-prompt.schema.json` 单源生成）、`allowed_complexity` 与失败升级阈值 `escalate_after_failures`。
+  - `review.require_different_model`：指定需异构审查的复杂度；已知同模型阻断，未知身份放行并显式标为 `model_independence: "unverified"`。
+- 诊断与被动度量：
+  - `loom doctor` 检查 `model_policy` 合法性并生成非破坏性修复建议（`fix-model-policy`）。
+  - `loom evidence --by-model` 被动汇总各模型/档位的首轮通过率、重试/升级、阻断分布与独立性状态，并仅输出人工可审阅建议（不自动修改策略）。
+
 ### 运行时调整
 
 流水线执行中可通过 `loom_adjust_pipeline` MCP 工具追加步骤（保留已完成阶段）：

@@ -141,13 +141,21 @@ them with the task inputs and verify the same packet when resuming:
 loom intent packet --spec-dir specs/<name> --task T1
 loom intent packet --spec-dir specs/<name> --task T1 --freeze
 loom intent packet --spec-dir specs/<name> --task T1 --check
+loom intent packet --spec-dir specs/<name> --task T1 --check-expectations
 ```
 
 A behavior's optional `test_plan.regression_expected` lists existing behavior
 that should keep working. Review it alongside the expected outcome for the change.
 
-Packet checking rebuilds from current inputs and detects edited payloads even
-if their self-hash was recomputed. An old unversioned packet requires explicit
+Packet checking (`--check`) rebuilds from current inputs and detects edited
+payloads even if their self-hash was recomputed. `--check-expectations` verifies
+the separate `expectations_sha256` digest (binding `tasks/Tn.md`, behavior
+`acceptance`/`test_plan`, `intent`, sources and `traceability.json` `tasks`
+mappings while ignoring execution-time updates to `traceability.json`
+`tests`/`evidence` and behavior `status`), so reviewers and independent
+acceptance testers can confirm that approved expectations did not drift during
+implementation. Opt-in stage validator `frozen-expectations-pass` enforces this
+check for all `medium` and `high` complexity tasks. An old unversioned packet requires explicit
 regeneration. Freeze refuses existing files unless `--freeze --force` is
 explicitly selected after approved expectations change. It refuses symlink
 outputs and publishes through a temporary file. Packet operations leave the

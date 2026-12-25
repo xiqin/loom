@@ -13,6 +13,52 @@ import { posix } from 'node:path';
 // complexity: high
 // ---
 
+export const TASK_COMPLEXITY_LEVELS = Object.freeze(['low', 'medium', 'high']);
+
+export const DEFAULT_COMPLEXITY_FLOOR = Object.freeze({
+  maxLowOwns: 2,
+  minMediumDependsOn: 2,
+  maxLowBehaviors: 3,
+});
+
+export function complexityRank(level) {
+  return TASK_COMPLEXITY_LEVELS.indexOf(level);
+}
+
+export function evaluateComplexityFloor(metadata, body = '', thresholds = {}) {
+  const maxLowOwns = thresholds.maxLowOwns ?? DEFAULT_COMPLEXITY_FLOOR.maxLowOwns;
+  const minMediumDependsOn =
+    thresholds.minMediumDependsOn ?? DEFAULT_COMPLEXITY_FLOOR.minMediumDependsOn;
+  const maxLowBehaviors = thresholds.maxLowBehaviors ?? DEFAULT_COMPLEXITY_FLOOR.maxLowBehaviors;
+
+  const reasons = [];
+  let minComplexity = 'low';
+  const raise = (target, reason) => {
+    reasons.push(reason);
+    if (complexityRank(target) > complexityRank(minComplexity)) minComplexity = target;
+  };
+
+  if (metadata?.touches_public_api === true) raise('high', 'touches_public_api is true');
+  if (metadata?.security_sensitive === true) raise('high', 'security_sensitive is true');
+
+  const ownsCount = Array.isArray(metadata?.owns) ? metadata.owns.length : 0;
+  const dependsCount = Array.isArray(metadata?.depends_on) ? metadata.depends_on.length : 0;
+  const behaviorCount = Array.isArray(metadata?.behavior_ids) ? metadata.behavior_ids.length : 0;
+
+  if (ownsCount > maxLowOwns) raise('medium', `owns declares ${ownsCount} paths (> ${maxLowOwns})`);
+  if (dependsCount >= minMediumDependsOn) {
+    raise('medium', `depends_on declares ${dependsCount} prerequisites (>= ${minMediumDependsOn})`);
+  }
+  if (behaviorCount > maxLowBehaviors) {
+    raise('medium', `behavior_ids declares ${behaviorCount} behaviors (> ${maxLowBehaviors})`);
+  }
+  if (typeof body === 'string' && /\bUNKNOWN\b/.test(body)) {
+    raise('medium', 'task body contains UNKNOWN');
+  }
+
+  return { minComplexity, reasons };
+}
+
 export function parseTaskMetadata(content) {
   const opening = content.match(/^\uFEFF?---[ \t]*\r?\n/);
   if (!opening) return null;
@@ -42,6 +88,12 @@ export function parseTaskMetadata(content) {
     if (typeof data.complexity !== 'string' || !data.complexity.trim()) {
       throw new Error('Task field "complexity" must be a nonempty string');
     }
+    data.complexity = data.complexity.trim();
+  }
+  for (const flag of ['touches_public_api', 'security_sensitive']) {
+    if (Object.hasOwn(data, flag) && typeof data[flag] !== 'boolean') {
+      throw new Error(`Task field "${flag}" must be a boolean`);
+    }
   }
   return data;
 }
@@ -61,7 +113,14 @@ export function taskStringList(metadata, field) {
 export function parseTaskFrontmatter(content) {
   const metadata = parseTaskMetadata(content);
   const result = {};
-  for (const field of ['owns', 'reads', 'depends_on', 'complexity']) {
+  for (const field of [
+    'owns',
+    'reads',
+    'depends_on',
+    'complexity',
+    'touches_public_api',
+    'security_sensitive',
+  ]) {
     if (metadata && Object.hasOwn(metadata, field)) result[field] = metadata[field];
   }
   return result;

@@ -43,13 +43,13 @@
 
 **首次实现模式**：
 
-1. 严格按 task 中的实现步骤编写代码
+1. 严格按 task 中的实现步骤编写代码；对 `medium` / `high` 任务，严格遵守 task 中的 `## 接口契约`、`## 参考实现`、`## 已定决策`、`## 禁止项` 与 `## 失败路径`。**若发现契约与当前源码冲突、参考路径失效或无法在不破坏契约的前提下实现，必须返回 `NEEDS_CONTEXT` 说明冲突点，禁止自行修改或偏离契约**。
 2. 只实现 task frontmatter 中列出的 Requirement ID 与 `behavior_ids`；逐项核对“验收映射”。若缺失映射，返回 NEEDS_CONTEXT。
-3. 编写对应的行为验证测试文件（行为级/集成测试优先），必须持久化到项目代码库的标准测试目录（如 `tests/`、`__tests__/`、`src/**/__tests__/` 等项目约定目录），不得作为临时验证后删除
+3. 编写对应的行为验证测试文件（行为级/集成测试优先），必须持久化到项目代码库的标准测试目录（如 `tests/`、`__tests__/`、`src/**/__tests__/` 等项目约定目录），不得作为临时验证后删除；对 `medium` / `high` 任务，`## 失败路径` 中每项都必须有对应的实现与行为测试。
 4. 根据上方项目约束中的构建和测试命令执行；命令为 UNKNOWN 时先检查项目配置，不得猜测
 5. 遵循项目编码红线（从 subagent-context.md 中读取）
 6. 遵循项目架构分层（从 subagent-context.md 中读取），不跨层写逻辑
-7. 更新 `specs/<date+feature>/traceability.json`：当前 task 的每个 `behavior_ids` 必须补齐 behavior 级 `tests` 与 `evidence` 引用；测试引用必须是持久化测试文件，evidence 引用必须是真实日志或 receipt
+7. 更新 `specs/<date+feature>/traceability.json`：当前 task 的每个 `behavior_ids` 必须补齐 behavior 级 `tests` 与 `evidence` 引用；测试引用必须是持久化测试文件，evidence 引用必须是真实日志或 receipt；若存在冻结实现包，运行 `loom intent packet --spec-dir specs/<date+feature> --task TN --check-expectations` 确认冻结判据未被改动
 8. 对 bug/关键不变量，从已批准来源或原始复现确定独立预期和 baseline 观察；修复后运行同一观察与持久化回归。缺依赖、导入错误、超时不是 bug 被复现；不要从新实现反向编造预期。
 
 **修复模式**：
@@ -137,10 +137,16 @@
       "requirements_verified": ["REQ-001"],
       "behaviors_verified": ["REQ-001-B01"],
       "traceability_updated": true,
+      "executed_by": {
+        "host": "<宿主名或 null>",
+        "model": "<已知模型 ID；source 为 unknown 时必须为 null>",
+        "tier": "<light|standard|strong 或 null>",
+        "source": "<host|declared|unknown>"
+      },
       "notes": "<需要告知下游 task 的关键信息>"
    }
    ```
-   `status` 只能使用 `done`、`partial`、`blocked`、`failed`。
+   `status` 只能使用 `done`、`partial`、`blocked`、`failed`。`executed_by` 为可选字段；宿主未提供且编排器未声明时写 `source: "unknown", model: null`，禁止凭空猜测或自报模型名。
 
 **修复模式**：
 
@@ -176,3 +182,13 @@
 - **DONE_WITH_CONCERNS**：完成但有疑虑（附疑虑说明）
 - **NEEDS_CONTEXT**：需要更多信息（说明需要什么信息）
 - **BLOCKED**：无法完成（说明阻塞原因和已尝试的解决方式）
+
+<!-- loom:generate:implementer-redlines -->
+## 硬性红线（与精简指令同源）
+
+- `[owns-only]` 只修改当前 task frontmatter `owns` 声明的路径；读取 `reads` 或前置 handoff 后必须核对当前源码，冲突时返回 `NEEDS_CONTEXT`。
+- `[contract-compliance]` 对 `medium` / `high` 任务严格遵守 `## 接口契约`、`## 参考实现`、`## 已定决策`、`## 禁止项` 与 `## 失败路径`；契约冲突时返回 `NEEDS_CONTEXT`，禁止自行偏离。
+- `[test-after-no-di-damage]` 先实现再重构再写持久化行为测试；禁止为测试目的给生产代码新增构造参数、接口或仅测试方法（文件 I/O 用真实临时目录）。
+- `[no-shortcuts]` 禁止留存 `TODO/FIXME`、空 `catch`、`it.skip/only`、`debugger` 或大段注释代码；每个 `behavior_ids` 补齐 `traceability.json` 的 behavior 级 `tests` 与 `evidence`。
+- `[honest-identity-and-expectations]` 存在冻结实现包时运行 `loom intent packet --check-expectations` 核对判据；handoff 中可选 `executed_by` 未知时写 `source: "unknown", model: null`，禁止伪造模型名。
+<!-- /loom:generate:implementer-redlines -->

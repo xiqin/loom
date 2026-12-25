@@ -15,6 +15,17 @@ export default async function evidence(options = {}) {
   };
   const format = String(options.format || (options.jsonl ? 'jsonl' : 'json')).toLowerCase();
 
+  if (options.byModel) {
+    if (options.out) {
+      const outPath = isAbsolute(options.out) ? options.out : resolve(cwd, options.out);
+      const result = store.exportModelSummary({ specDir: options.specDir, path: outPath });
+      console.log(`Wrote model metrics to ${result.path} (${result.bytes} bytes)`);
+      return;
+    }
+    console.log(JSON.stringify(store.modelSummary({ specDir: options.specDir }), null, 2));
+    return;
+  }
+
   if (options.trends) {
     const trendOptions = { ...filters, top: options.top };
     if (options.out) {

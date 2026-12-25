@@ -53,12 +53,16 @@ user-invocable: true
 
 - 每个 task 是一个可独立验证的交付物。
 - 每个 task 包含层级、复杂度、依赖、涉及文件、Requirement ID 验收映射、测试步骤、测试说明。
-- **每个 task 文件必须声明 YAML frontmatter**，包含 `owns`（独占写入的文件/目录）、`reads`（只读依赖）、`depends_on`（前置 task）、`requirements`（覆盖的 `REQ-xxx`）、`behavior_ids`（覆盖的 `REQ-xxx-Bnn`）、`complexity`。这些字段驱动 `loom tasks` 命令的冲突检测、批次调度和 traceability 初始映射。
+- **每个 task 文件必须声明 YAML frontmatter**，包含 `owns`（独占写入的文件/目录）、`reads`（只读依赖）、`depends_on`（前置 task）、`requirements`（覆盖的 `REQ-xxx`）、`behavior_ids`（覆盖的 `REQ-xxx-Bnn`）、`complexity`（枚举 `low | medium | high`），以及可选的 `touches_public_api` / `security_sensitive`（布尔值）。这些字段驱动 `loom tasks` 命令的冲突检测、批次调度、复杂度下限校验和 traceability 初始映射。
+- **复杂度下限**（由 `loom_validate_plan` 强制校验，防低报复杂度逃避契约）：
+  - `owns` 超过 2 个路径、或 `depends_on` ≥ 2、或 `behavior_ids` 超过 3 个、或正文含 `UNKNOWN` → 至少 `medium`。
+  - `touches_public_api: true` 或 `security_sensitive: true` → 至少 `high`。
+- **中高复杂度契约化（仅 `medium` / `high` 必填）**：`medium` 和 `high` 任务必须填写 `## 接口契约`、`## 参考实现`（引用项目中真实存在的路径或明确说明无现有同层参考的理由）、`## 已定决策`、`## 禁止项`、`## 失败路径` 五节。契约**只约束对外边界，不规定内部实现细节**；若契约中新增了构造参数、接口或抽象，必须在 `## 已定决策` 写明真实生产调用方与业务理由，避免过度设计。
 - 依赖必须无循环；有循环依赖时拆开或合并。
 - 后续 task 使用的类型、方法签名和属性名必须与前序 task 匹配。
 - 每个 spec Requirement ID 必须至少映射到一个 task；task 不得使用 spec 中不存在的 Requirement ID。
 - `requirements.json` 中每个 behavior 必须至少映射到一个 task；task 不得使用 `requirements.json` 中不存在的 `behavior_ids`。
-- **`owns` 集合不得有交集**：跨 task 的写入归属重叠会阻断计划校验，增加依赖或改为串行不能豁免。
+- **`owns` 集合不得有交集**：跨 task 的写入归属重叠会阻断计划校验，增加依赖或改为串行不能豁免。同一文件的多处改动不要硬拆成共享 `owns` 的多个 `low` 任务；要么按模块职责拆出独立文件归属，要么合并为一个 `medium/high` 任务并补齐上述五节契约。
 - 下游只读取上游产物时，在 `reads` 声明实际路径，并通过 `depends_on` 保证生产者先完成；有顺序的写读协作不违反计划的独占写入规则。
 
 ## 开工前核对验收预期

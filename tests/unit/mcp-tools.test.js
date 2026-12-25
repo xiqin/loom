@@ -781,8 +781,51 @@ describe('loom_validate_plan / loom_detail_expansion_check / loom_analyze_artifa
         ],
       }],
     }, null, 2));
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'src', 'existing.js'), 'export function sample() { return true; }\n');
     mkdirSync(join(specDir, 'tasks'));
-    writeFileSync(join(specDir, 'tasks', 'T1.md'), '---\nowns: [src/auth.js]\nreads: []\ndepends_on: []\nrequirements: [REQ-001]\nbehavior_ids: [REQ-001-B01, REQ-001-B02]\ncomplexity: medium\n---\n# Task 1 Login\n\n复杂度: medium\n\n依赖: none\n\n涉及文件: src/auth.js\n\n测试: unit tests\n\n验收映射: REQ-001 / REQ-001-B01 / REQ-001-B02\n\n- [ ] implement login\n');
+    writeFileSync(join(specDir, 'tasks', 'T1.md'), `---
+owns: [src/auth.js]
+reads: []
+depends_on: []
+requirements: [REQ-001]
+behavior_ids: [REQ-001-B01, REQ-001-B02]
+complexity: medium
+---
+# Task 1 Login
+
+## 复杂度
+medium
+
+## 接口契约
+- \`src/auth.js\` -> \`export function login(user, pass)\`
+
+## 参考实现
+- 同层样例：\`src/existing.js#sample\`
+
+## 已定决策
+- 直接验证密码，不新增抽象层
+
+## 禁止项
+- 不修改 owns 外文件
+
+## 失败路径
+- 密码错误返回 401 错误
+
+## 依赖
+none
+
+## 涉及文件
+src/auth.js
+
+## 测试
+unit tests
+
+## 验收映射
+REQ-001 / REQ-001-B01 / REQ-001-B02
+
+- [ ] implement login
+`);
     writeFileSync(join(specDir, 'plan.md'), '# Plan\n\n## Task Overview\n\n- T1 Login: tasks/T1.md\n\n## Dependencies\n\n- T1 has no dependencies\n');
     return { root, specDir };
   }

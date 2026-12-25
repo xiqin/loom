@@ -216,6 +216,7 @@ loom evidence --jsonl --out .loom/evidence/evidence.jsonl
 loom evidence --format markdown --out .loom/evidence/report.md
 loom evidence --format html --out .loom/evidence/report.html
 loom evidence --trends --out .loom/evidence/trends.json
+loom evidence --by-model --out .loom/evidence/model-metrics.json
 ```
 
 ### 流水线类型

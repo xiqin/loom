@@ -171,6 +171,7 @@ program
   .option('--raw', 'Include raw compliance records in JSON output')
   .option('--hash-artifacts', 'Add sha256 hashes for existing artifact files')
   .option('--trends', 'Output trend metrics instead of evidence records')
+  .option('--by-model', 'Output passive model/tier metrics and advisory suggestions across specs')
   .option('--top <n>', 'Top N failure reasons for --trends', '5')
   .option('--format <format>', 'Export format with --out: json | jsonl | markdown | html')
   .option('--out <path>', 'Write evidence export to a file instead of stdout')
@@ -405,6 +406,7 @@ intentCmd.command('packet')
   .option('--cwd <path>', 'Project root')
   .option('--freeze', 'Write a new frozen implementation packet')
   .option('--check', 'Check a frozen packet against the current inputs')
+  .option('--check-expectations', 'Check frozen acceptance expectations while allowing execution traceability/status updates')
   .option('--force', 'Replace an existing packet when used with --freeze')
   .action(async (options) => {
     const { default: intentCommand } = await import('./commands/intent.js');
@@ -490,6 +492,10 @@ program.command('review')
   .requiredOption('--verdict <verdict>', 'pass, fail, blocked, changes_requested or needs_context')
   .requiredOption('--report-file <path>', 'Nonempty report relative to the spec')
   .requiredOption('--findings-file <path>', 'Findings ledger: findings/<name>.json')
+  .option('--host <host>', 'Reviewer host identifier (optional metadata)')
+  .option('--model <model>', 'Reviewer model identifier (optional metadata)')
+  .option('--tier <tier>', 'Reviewer model tier: light, standard or strong')
+  .option('--identity-source <source>', 'Model identity source: host, declared or unknown')
   .option('--signing-key <path>', 'External Ed25519 private key; unsigned candidates cannot satisfy strict review gates')
   .action(async options => {
     const { default: reviewCommand } = await import('./commands/review.js');
@@ -658,6 +664,8 @@ handoffCmd
   .option('--summary <text>', 'Short handoff summary')
   .option('--artifacts <csv>', 'Comma-separated artifact paths')
   .option('--data <json>', 'Additional JSON object fields')
+  .option('--executed-by <json>', 'Optional JSON model identity for executor ({host, model, tier, source})')
+  .option('--reviewed-by <json>', 'Optional JSON model identity for reviewer ({host, model, tier, source})')
   .option('--force', 'Override spec lock')
   .action(async (options) => {
     const { default: handoffCommand } = await import('./commands/handoff.js');

@@ -11,6 +11,6 @@ export function readTaskPolicies(specDir) {
     if (!match) throw new Error(`Task requires YAML frontmatter: ${file}`);
     const data = yaml.load(match[1], { schema: yaml.JSON_SCHEMA });
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`Invalid task frontmatter: ${file}`);
-    return { id: basename(file, '.md'), owns: data.owns };
+    return { id: basename(file, '.md'), owns: data.owns, complexity: data.complexity };
   });
 }

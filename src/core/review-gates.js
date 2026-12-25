@@ -1,6 +1,7 @@
-import { mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureCodeSnapshot, resolveVerificationDirectory } from './code-snapshot.js';
+import { evaluateReviewIndependence } from './model-policy.js';
 import { listPolicyArtifacts, policyArtifactPath, readPolicyArtifact } from './policy-artifacts.js';
 import { validateFindingsContract, validateReceiptContract } from './receipt-contract.js';
 import { buildReceipt, loadReceiptSigningKey, signReceipt, validateReceiptFile, writeReceipt } from './receipts.js';
@@ -15,6 +16,18 @@ function findingsIn(specDir, file) {
   const errors = validateFindingsContract(data);
   if (errors.length) throw new Error(`${file}: ${errors.join('; ')}`);
   return { ...artifact, findings: data.findings };
+}
+
+function isResolutionVerified(finding, artifact, checked, expectedHash) {
+  const receipt = checked.receipt;
+  return (
+    artifact.sha256 === expectedHash &&
+    checked.ok &&
+    receipt?.verdict === 'pass' &&
+    Boolean(receipt?.resolved_findings?.includes(finding.id)) &&
+    (!finding.requirement_id || Boolean(receipt?.requirements?.includes(finding.requirement_id))) &&
+    (!finding.behavior_id || Boolean(receipt?.behaviors?.includes(finding.behavior_id)))
+  );
 }
 
 export function validateBlockingFindings({ specDir, projectRoot, trustedPublicKey }) {
@@ -45,11 +58,7 @@ export function validateBlockingFindings({ specDir, projectRoot, trustedPublicKe
           checkedReceipts.set(receiptFile, { artifact, checked });
         }
         const { artifact, checked } = checkedReceipts.get(receiptFile);
-        const receipt = checked.receipt;
-        if (artifact.sha256 !== expectedHash || !checked.ok || receipt?.verdict !== 'pass' ||
-          !receipt?.resolved_findings?.includes(finding.id) ||
-          (finding.requirement_id && !receipt?.requirements?.includes(finding.requirement_id)) ||
-          (finding.behavior_id && !receipt?.behaviors?.includes(finding.behavior_id))) {
+        if (!isResolutionVerified(finding, artifact, checked, expectedHash)) {
           blocking.push(finding.id);
           errors.push(`Unverified resolution: ${finding.id}${checked.errors.length ? ` (${checked.errors.join('; ')})` : ''}`);
         }
@@ -61,12 +70,51 @@ export function validateBlockingFindings({ specDir, projectRoot, trustedPublicKe
   return { ok: errors.length === 0, errors, blocking, finding_count: seen.size };
 }
 
+function readTaskExecutedBy(specDir, taskId, receipt) {
+  if (receipt?.executed_by) return receipt.executed_by;
+  for (const rel of [`task-states/${taskId}.state.json`, `handoffs/${taskId}.json`]) {
+    const abs = join(specDir, rel);
+    if (!existsSync(abs)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(abs, 'utf8'));
+      if (parsed?.executed_by) return parsed.executed_by;
+    } catch {
+      // Ignore malformed optional sidecar when reading executed_by metadata.
+    }
+  }
+  return null;
+}
+
+function collectLatestReviews(specDir, taskIds) {
+  const latest = new Map();
+  const files = listPolicyArtifacts(specDir, 'receipts/reviews', /\.json$/);
+  for (const file of files) {
+    const artifact = readPolicyArtifact(specDir, file);
+    const receipt = JSON.parse(artifact.bytes.toString('utf8'));
+    const contractErrors = validateReceiptContract(receipt);
+    if (contractErrors.length || receipt.schema_version !== 3 || receipt.kind !== 'review') {
+      throw new Error(`Review gate requires valid v3 review receipts: ${file} ${contractErrors.join('; ')}`);
+    }
+    if (!taskIds.has(receipt.task_id)) throw new Error(`Review references unknown task: ${receipt.task_id}`);
+    const key = `${receipt.task_id}:${receipt.review.role}`;
+    const current = latest.get(key);
+    if (current && Date.parse(current.receipt.created_at) === Date.parse(receipt.created_at)) {
+      current.ambiguous = true;
+    } else if (!current || Date.parse(receipt.created_at) > Date.parse(current.receipt.created_at)) {
+      latest.set(key, { receipt, path: artifact.path, ambiguous: false });
+    }
+  }
+  return latest;
+}
+
 export function validateReviewReceipts({
   specDir, projectRoot, requiredReviewers = DEFAULT_REVIEWERS,
-  trustedPublicKey, executionPublicKey
+  trustedPublicKey, executionPublicKey, modelPolicy
 }) {
   const errors = [];
-  const latest = new Map();
+  const warnings = [];
+  const independenceByReview = {};
+  let latest = new Map();
   try {
     if (!Array.isArray(requiredReviewers) || !requiredReviewers.length ||
       requiredReviewers.some(role => typeof role !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(role)) ||
@@ -74,24 +122,7 @@ export function validateReviewReceipts({
       throw new Error('required_reviewers must be a nonempty unique role array');
     }
     const tasks = readTaskPolicies(specDir);
-    const taskIds = new Set(tasks.map(task => task.id));
-    const files = listPolicyArtifacts(specDir, 'receipts/reviews', /\.json$/);
-    for (const file of files) {
-      const artifact = readPolicyArtifact(specDir, file);
-      const receipt = JSON.parse(artifact.bytes.toString('utf8'));
-      const contractErrors = validateReceiptContract(receipt);
-      if (contractErrors.length || receipt.schema_version !== 3 || receipt.kind !== 'review') {
-        throw new Error(`Review gate requires valid v3 review receipts: ${file} ${contractErrors.join('; ')}`);
-      }
-      if (!taskIds.has(receipt.task_id)) throw new Error(`Review references unknown task: ${receipt.task_id}`);
-      const key = `${receipt.task_id}:${receipt.review.role}`;
-      const current = latest.get(key);
-      if (current && Date.parse(current.receipt.created_at) === Date.parse(receipt.created_at)) {
-        current.ambiguous = true;
-      } else if (!current || Date.parse(receipt.created_at) > Date.parse(current.receipt.created_at)) {
-        latest.set(key, { receipt, path: artifact.path, ambiguous: false });
-      }
-    }
+    latest = collectLatestReviews(specDir, new Set(tasks.map(task => task.id)));
     for (const task of tasks) {
       for (const role of requiredReviewers) {
         const selected = latest.get(`${task.id}:${role}`);
@@ -108,6 +139,16 @@ export function validateReviewReceipts({
         });
         errors.push(...checked.errors);
         if (selected.receipt.verdict !== 'pass') errors.push(`Latest review is not pass: ${task.id}/${role}`);
+        if (modelPolicy) {
+          const ind = evaluateReviewIndependence(modelPolicy, {
+            complexity: task.complexity,
+            executedBy: readTaskExecutedBy(specDir, task.id, selected.receipt),
+            reviewedBy: selected.receipt.reviewed_by || null,
+          });
+          independenceByReview[`${task.id}:${role}`] = ind.model_independence;
+          if (!ind.ok) errors.push(...ind.errors.map(err => `${task.id}/${role}: ${err}`));
+          warnings.push(...ind.warnings.map(warn => `${task.id}/${role}: ${warn}`));
+        }
       }
     }
     // A reviewer PASS cannot override a known unresolved blocking finding.
@@ -115,11 +156,18 @@ export function validateReviewReceipts({
   } catch (error) {
     errors.push(error.message);
   }
-  return { ok: errors.length === 0, errors, review_count: latest.size };
+  return {
+    ok: errors.length === 0,
+    errors,
+    ...(warnings.length ? { warnings } : {}),
+    ...(modelPolicy ? { model_independence: independenceByReview } : {}),
+    review_count: latest.size
+  };
 }
 
 export function recordReview({
-  projectRoot, specDir, taskId, role, actor, verdict, reportFile, findingsFile, signingKeyFile
+  projectRoot, specDir, taskId, role, actor, verdict, reportFile, findingsFile, signingKeyFile,
+  reviewedBy, executedBy
 }) {
   const errors = [];
   try {
@@ -134,7 +182,9 @@ export function recordReview({
       kind: 'review', stage: 'task-review', taskId, actor, verdict, specDir: spec, gitBinding: false,
       snapshot: captureCodeSnapshot(root, { specDir: spec }),
       review: { role, report_file: reportFile, report_sha256: report.sha256,
-        findings_file: findingsFile, findings_sha256: findings.sha256 }
+        findings_file: findingsFile, findings_sha256: findings.sha256 },
+      reviewedBy,
+      executedBy
     });
     if (!built.ok) return built;
     const receipt = signingKey ? signReceipt(built.receipt, signingKey) : built.receipt;

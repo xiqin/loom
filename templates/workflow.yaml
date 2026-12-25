@@ -23,6 +23,37 @@ defaults:
   pipeline_type: feature # 未指定时的默认流水线
   max_retries: 3 # subagent 全局最大重试次数（可被 step 覆盖）
   timeout_minutes: 60 # 单个隔离 subagent 的超时时间（分钟）
+  # complexity_floor: # 可选：覆盖默认复杂度下限阈值
+  #   max_low_owns: 2
+  #   min_medium_depends_on: 2
+  #   max_low_behaviors: 3
+
+# 可选：用户自定义模型档位策略（未配置时此能力关闭；Loom 不内置任何模型名）
+# model_policy:
+#   unmapped: standard            # 必填：未登记模型或宿主无法获取模型身份时的兜底档位（沿用当前 agent 模型放行）
+#   models:                       # 模型标识（支持 * 通配）→ 能力档位
+#     - { match: "<model-a>*", tier: light }
+#     - { match: "<model-b>*", tier: standard }
+#     - { match: "<model-c>*", tier: strong }
+#   dispatch:                     # 可选：支持按子任务指定模型的宿主，task 复杂度 → 派发模型
+#     low: "<model-a>"
+#     medium: "<model-b>"
+#     high: "<model-c>"
+#   profiles:
+#     light:
+#       prompt_variant: concise
+#       allowed_complexity: [low]
+#       escalate_after_failures: 1
+#     standard:
+#       prompt_variant: full
+#       allowed_complexity: [low, medium]
+#       escalate_after_failures: 2
+#     strong:
+#       prompt_variant: full
+#       allowed_complexity: [low, medium, high]
+#       escalate_after_failures: 3
+#   review:
+#     require_different_model: [medium, high]   # 中高复杂度要求 reviewer ≠ implementer 模型（未知身份时放行并标 unverified）
 
 reporting:
   on_complete:

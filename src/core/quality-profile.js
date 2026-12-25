@@ -11,6 +11,7 @@ import { canonicalJSON } from './requirement-intent.js';
 /** @typedef {import('./quality-contracts.js').LoadedQualityProfile} LoadedQualityProfile */
 
 const categories = ['lint', 'format', 'typecheck', 'test', 'security', 'architecture'];
+const optionalCategories = ['mutation'];
 const ajv = new Ajv({ allErrors: true, strict: true });
 const validateProfile = ajv.compile(
   JSON.parse(
@@ -95,6 +96,14 @@ function validateCategories(profile) {
     if ((checks === 0 && excluded !== 1) || (checks > 0 && excluded !== 0))
       throw new Error(
         `Quality category ${category} needs checks or one explicit not-applicable reason`
+      );
+  }
+  for (const category of optionalCategories) {
+    const checks = profile.checks.filter((check) => check.category === category).length;
+    const excluded = profile.not_applicable.filter((entry) => entry.category === category).length;
+    if (excluded > 1 || (checks > 0 && excluded !== 0))
+      throw new Error(
+        `Optional quality category ${category} cannot declare both checks and not-applicable reasons`
       );
   }
 }

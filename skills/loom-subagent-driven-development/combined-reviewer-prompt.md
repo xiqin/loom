@@ -39,6 +39,7 @@ handoff 仅用于定位文件；接口和行为必须以当前源码、真实 di
 6. task 中每个 Requirement ID 是否都有代码和测试落点；实际修改文件是否都落在 `owns` 内。缺失需求映射或未声明写入均为阻断。
 7. task frontmatter 中每个 `behavior_ids` 是否都有对应代码、持久化测试和 `traceability.json` behavior 级 `tests`/`evidence` 引用；只更新 REQ 级映射、不更新 behavior 级映射为阻断。
 8. **Spec 遗漏自审**：对照 spec.md / requirements.json，逐条确认当前 task 负责的 REQ 与 behavior 均有代码与测试落点；应存在但不存在的实现记为严重偏差。不得用“整体看起来完整”代替逐条核对。
+9. **冻结判据与独立验收核对（`medium` / `high`）**：运行 `loom intent packet --spec-dir <specDir> --task TN --check-expectations`，逐条核对测试断言中的预期值与冻结 `test_plan` / `## 失败路径` 一致；复核 `acceptance-tester` 黑盒验收报告与不可观测边界上报；若项目配置了 `model_policy.review.require_different_model`，确认 reviewer 模型不同于 implementer（未知身份时显式标注 `model_independence: "unverified"`，已知同模型时阻断）。
 
 ### SPEC 结果
 
@@ -149,6 +150,7 @@ handoff 仅用于定位文件；接口和行为必须以当前源码、真实 di
 - 是否只为测试便利添加 role interface、collecting parameter、command pattern 或无逻辑薄壳
 - 命中测试专用设计时删除或延后，不能用 handoff rationale 合法化
 - 命名、职责、显式控制流和错误恢复是否让后续维护更容易，而非仅满足复杂度数字
+- 逐条裁决 DI 异味告警（单实现接口、仅测试传入参数、仅测试引用导出）与独立验收者上报的不可观测边界
 
 规则来源：目标项目规范、当前生产调用方和实际 golden examples
 

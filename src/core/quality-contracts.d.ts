@@ -1,5 +1,5 @@
 export type QualityCategory =
-  'lint' | 'format' | 'typecheck' | 'test' | 'security' | 'architecture';
+  'lint' | 'format' | 'typecheck' | 'test' | 'security' | 'architecture' | 'mutation';
 export interface QualityCheck {
   id: string;
   category: QualityCategory;

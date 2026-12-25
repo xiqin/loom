@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { compareFingerprints, fingerprintDeclaredPaths } from './fingerprints.js';
 import { validateRequirementIntent } from './requirement-intent.js';
 import { assertTaskStartReady } from './task-start.js';
+import { normalizeModelIdentity } from './model-identity.js';
 
 // ── 常量 ───────────────────────────────────────────────────────────────────
 
@@ -284,11 +285,18 @@ export class PipelineStateStore {
   updateTask(taskId, patch) {
     assertValidTaskId(taskId);
     assertValidTaskStatus(patch?.status);
-    if (patch?.status === 'executing') assertTaskStartReady(this.specDir, taskId);
+    const normalizedPatch = { ...patch };
+    if (Object.hasOwn(normalizedPatch, 'executed_by') && normalizedPatch.executed_by !== undefined) {
+      normalizedPatch.executed_by = normalizeModelIdentity(normalizedPatch.executed_by, 'executed_by');
+    }
+    if (Object.hasOwn(normalizedPatch, 'reviewed_by') && normalizedPatch.reviewed_by !== undefined) {
+      normalizedPatch.reviewed_by = normalizeModelIdentity(normalizedPatch.reviewed_by, 'reviewed_by');
+    }
+    if (normalizedPatch?.status === 'executing') assertTaskStartReady(this.specDir, taskId);
     mkdirSync(this.taskStatesDir, { recursive: true });
     const path = join(this.taskStatesDir, `${taskId}.state.json`);
     const state = readJSON(path, null) || this.initTask(taskId);
-    Object.assign(state, patch, { updated_at: now() });
+    Object.assign(state, normalizedPatch, { updated_at: now() });
     writeJSON(path, state);
     this._rebuildProgress();
     return state;
@@ -320,6 +328,13 @@ export class PipelineStateStore {
   writeHandoff(taskId, handoff) {
     assertValidTaskId(taskId);
     assertValidHandoffStatus(handoff?.status);
+    const normalizedHandoff = { ...handoff };
+    if (Object.hasOwn(normalizedHandoff, 'executed_by') && normalizedHandoff.executed_by !== undefined) {
+      normalizedHandoff.executed_by = normalizeModelIdentity(normalizedHandoff.executed_by, 'executed_by');
+    }
+    if (Object.hasOwn(normalizedHandoff, 'reviewed_by') && normalizedHandoff.reviewed_by !== undefined) {
+      normalizedHandoff.reviewed_by = normalizeModelIdentity(normalizedHandoff.reviewed_by, 'reviewed_by');
+    }
     mkdirSync(this.handoffsDir, { recursive: true });
     const basisPaths = ['spec.md', 'plan.md'];
     if (existsSync(join(this.specDir, 'quality-inputs.json'))) basisPaths.push('quality-inputs.json');
@@ -332,14 +347,14 @@ export class PipelineStateStore {
     if (/^T\d+$/i.test(taskId)) basisPaths.push(`tasks/${taskId}.md`);
     else if (taskId === 'planning' || taskId === 'executing') basisPaths.push('tasks/');
     if (taskId === 'verification') basisPaths.push('test-report.md');
-    const artifacts = Array.isArray(handoff.artifacts)
-      ? handoff.artifacts.filter(path => !/^(?:handoffs|task-states)\/|^(?:progress\.md|pipeline\.state\.json)$/.test(path))
+    const artifacts = Array.isArray(normalizedHandoff.artifacts)
+      ? normalizedHandoff.artifacts.filter(path => !/^(?:handoffs|task-states)\/|^(?:progress\.md|pipeline\.state\.json)$/.test(path))
         .filter(path => !isMutableLedgerArtifact(path))
       : [];
     const fingerprintOptions = { specDir: this.specDir, projectRoot: this.projectRoot };
 
     writeJSON(join(this.handoffsDir, `${taskId}.json`), {
-      ...handoff,
+      ...normalizedHandoff,
       task_id: taskId,
       basis_fingerprints: fingerprintDeclaredPaths(basisPaths, fingerprintOptions),
       artifact_fingerprints: fingerprintDeclaredPaths(artifacts, fingerprintOptions),

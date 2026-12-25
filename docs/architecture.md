@@ -50,7 +50,13 @@ loom/
 │   │   ├── context-index.js      — 上下文文件分节
 │   │   ├── compliance-tracker.js — Skill 质量度量
 │   │   ├── evidence-store.js     — compliance history 规范化证据视图、趋势指标
-│   │   ├── implementation-packets.js — 实现包生成与校验
+│   │   ├── model-identity.js     — 模型身份规范化（host/declared/unknown）
+│   │   ├── model-policy.js       — 用户自定义模型档位策略、升级梯度与异构审查判定
+│   │   ├── model-metrics.js      — 按模型/档位被动度量汇总与人工建议
+│   │   ├── diff-quality.js       — diff 偷懒检测与隔离 worktree 基线回退测试强度校验
+│   │   ├── di-smell.js           — JS/TS AST 级 DI 异味启发式扫描（仅警告）
+│   │   ├── best-of-n.js          — low 复杂度任务确定性多候选筛选
+│   │   ├── implementation-packets.js — 实现包生成与冻结预期校验
 │   │   ├── fingerprints.js       — 产物指纹
 │   │   ├── evaluators.js         — 验证裁决解析
 │   │   ├── traceability.js       — traceability 账本读写
@@ -75,6 +81,8 @@ loom/
 │   ├── finding.schema.json  # 审查发现格式
 │   ├── templates.schema.json # 模板定义
 │   ├── model-selection.schema.json # 模型选择策略
+│   ├── model-policy.schema.json    # 用户自定义模型档位策略 Schema
+│   ├── implementer-prompt.schema.json # full/concise 实现者提示词单源契约
 │   └── shared-rules.json   # 共享规则定义
 ├── skills/                 # Skills 定义
 ├── commands/               # Commands 定义
@@ -92,6 +100,7 @@ loom/
 │   ├── generate-plugin-meta.mjs
 │   ├── generate-skills-catalog.mjs
 │   ├── generate-review-summary.mjs
+│   ├── generate-implementer-prompt.mjs
 │   ├── generate-model-selection.mjs
 │   ├── generate-shared-rules.mjs
 │   ├── generate-progress-rules.mjs

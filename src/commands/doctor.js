@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
+import yaml from 'js-yaml';
 import { getUserAdapter, USER_TOOL_IDS } from '../core/installer.js';
+import { validateModelPolicy } from '../core/model-policy.js';
 import { getAdapterContract } from '../generated/tooling.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -238,6 +240,17 @@ function buildDoctorFixPlan(report) {
         reason: 'subagent-context.md is stale relative to constitution.md.',
       });
     }
+    if (health.modelPolicy?.status === 'error') {
+      actions.push({
+        id: 'fix-model-policy',
+        title: 'Fix invalid model_policy in workflow.yaml',
+        category: 'project-health',
+        status: 'manual-review',
+        risk: 'low',
+        target: health.modelPolicy.path,
+        reason: health.modelPolicy.errors.join('; '),
+      });
+    }
     if (health.index?.status === 'skipped') {
       actions.push({
         id: 'configure-codegraph',
@@ -432,6 +445,17 @@ function printDoctorReport(report) {
 
   console.log(`    subagent-context: ${formatSubagentContextStatus(project.health.subagentContext)}`);
 
+  if (project.health.modelPolicy?.status === 'ok') {
+    const warnSuffix = project.health.modelPolicy.warnings.length
+      ? ` (⚠ ${project.health.modelPolicy.warnings.length} warning(s))`
+      : '';
+    console.log(`    model_policy:  ✓ configured (unmapped=${project.health.modelPolicy.unmapped}, ${project.health.modelPolicy.mappedModels} rule(s))${warnSuffix}`);
+  } else if (project.health.modelPolicy?.status === 'error') {
+    console.log(`    model_policy:  ✗ invalid (${project.health.modelPolicy.errors.join('; ')})`);
+  } else {
+    console.log(`    model_policy:  – not configured (optional)`);
+  }
+
   printCompliance(project.compliance);
 
   printFixPlanSummary(report.fixPlan);
@@ -513,8 +537,52 @@ function diagnoseProject(cwd) {
         ? { status: 'ok', backend: 'codegraph' }
         : { status: 'skipped', backend: null },
       subagentContext: diagnoseSubagentContext(loomDir),
+      modelPolicy: diagnoseModelPolicy(loomDir),
     },
     compliance: new ComplianceTracker(cwd).aggregate(),
+  };
+}
+
+function diagnoseModelPolicy(loomDir) {
+  const path = join(loomDir, 'workflow.yaml');
+  const file = readDoctorTextFile(path);
+  if (file.status !== 'ok') {
+    return { status: 'not_configured', path, errors: [], warnings: [], mappedModels: 0, unmapped: null };
+  }
+  let parsed;
+  try {
+    parsed = yaml.load(file.content);
+  } catch (error) {
+    return {
+      status: 'error',
+      path,
+      errors: [`YAML syntax error in workflow.yaml: ${error.reason || error.message}`],
+      warnings: [],
+      mappedModels: 0,
+      unmapped: null,
+    };
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.model_policy === undefined) {
+    return { status: 'not_configured', path, errors: [], warnings: [], mappedModels: 0, unmapped: null };
+  }
+  const checked = validateModelPolicy(parsed.model_policy);
+  if (!checked.ok) {
+    return {
+      status: 'error',
+      path,
+      errors: checked.errors,
+      warnings: checked.warnings,
+      mappedModels: 0,
+      unmapped: null,
+    };
+  }
+  return {
+    status: 'ok',
+    path,
+    errors: [],
+    warnings: checked.warnings,
+    mappedModels: checked.normalized.models.length,
+    unmapped: checked.normalized.unmapped,
   };
 }
 

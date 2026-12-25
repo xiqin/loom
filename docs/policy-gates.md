@@ -60,11 +60,13 @@ Directory prefixes respect component boundaries: `src/` does not own
 `src-other/`. Changed links/junctions must also resolve within project-owned
 paths; an owned alias cannot grant writes outside the checkout.
 
-The comparison is against the union of all task ownership declarations. It
-does not attribute a write to an individual task or agent, check content-level
-scope, or observe ignored files/external side effects. Existing dirty changes
-are not automatically grandfathered. Use an isolated checkout when unrelated
-changes would otherwise be included.
+The comparison is against the union of all task ownership declarations. For
+single-task incremental checks during multi-task execution,
+`captureTaskBaseline` and `validateTaskOwnership` (or
+`validateOwnership({ taskId })`) scope checks to one task's `owns` without
+blaming later tasks for earlier uncommitted edits. Existing dirty changes are
+not automatically grandfathered by the stage union gate. Use an isolated
+checkout when unrelated changes would otherwise be included.
 
 Only known runtime outputs of the selected spec are excluded: evidence,
 receipts, findings, handoffs, task states, implementation packets, runtime
@@ -98,8 +100,16 @@ satisfy a strict review gate. Recording a rejection preserves its receipt and
 exits 1. Invalid inputs return structured diagnostics.
 
 Schema v3 receipts have kind `review`, task/actor/role, current code snapshot,
-report and findings hashes, and an optional signature. The gate requires the
-signature. Reports with an explicit verdict contradicting the JSON judgment
+report and findings hashes, optional `executed_by` / `reviewed_by` model identity
+declarations (`{ host, model, tier, source: "host" | "declared" | "unknown" }`,
+where `source: "unknown"` requires `model: null`), and an optional signature.
+`loom review record` accepts optional `--host`, `--model`, `--tier`, and
+`--identity-source` flags. When `.loom/workflow.yaml` configures
+`model_policy.review.require_different_model`, `review-receipts-pass` blocks
+known same-model reviews on matching complexities; when either model identity is
+unknown, execution proceeds using the current model while reporting
+`model_independence: "unverified"` and a warning rather than claiming verified
+independence. The gate requires the signature. Reports with an explicit verdict contradicting the JSON judgment
 are rejected. The receipt records an issuer's declared review, not a command
 execution or machine proof of semantic correctness.
 

@@ -7,8 +7,8 @@ function parseCsv(value) {
   return String(value).split(',').map(s => s.trim()).filter(Boolean);
 }
 
-function parseData(value) {
-  if (!value) return {};
+function parseData(value, flag = '--data') {
+  if (!value) return undefined;
   try {
     const parsed = JSON.parse(value);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -16,7 +16,7 @@ function parseData(value) {
     }
     return parsed;
   } catch (err) {
-    throw new Error(`Invalid --data JSON: ${err.message}`);
+    throw new Error(`Invalid ${flag} JSON: ${err.message}`, { cause: err });
   }
 }
 
@@ -78,13 +78,17 @@ export default async function handoff(action, options) {
   const lock = new SpecLock(absSpecDir);
 
   await withWriteLock(lock, options, () => {
-    const data = parseData(options.data);
+    const data = parseData(options.data, '--data') || {};
+    const executedBy = parseData(options.executedBy, '--executed-by');
+    const reviewedBy = parseData(options.reviewedBy, '--reviewed-by');
     const artifacts = parseCsv(options.artifacts);
     const payload = {
       ...data,
       status: options.status || data.status || 'done',
       ...(options.summary ? { summary: options.summary } : {}),
-      ...(artifacts.length > 0 ? { artifacts } : {})
+      ...(artifacts.length > 0 ? { artifacts } : {}),
+      ...(executedBy ? { executed_by: executedBy } : {}),
+      ...(reviewedBy ? { reviewed_by: reviewedBy } : {})
     };
 
     if (options.stage) {

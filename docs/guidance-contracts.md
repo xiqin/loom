@@ -32,7 +32,9 @@ uses isolated temporary consumer projects.
 ## Executable Checks
 
 `npm run check:guidance` checks the actual canonical framework, generated
-sections, shared-rule blocks, template distribution declaration, short entry
+sections, shared-rule blocks, single-source implementer prompt variants
+(`config/implementer-prompt.schema.json` → `implementer-prompt.md` redlines +
+`implementer-prompt.concise.md` line budget and redline parity), template distribution declaration, short entry
 budget and a bounded set of known contradictory claims. It is read-only,
 reports `semantic_verification: not_performed`, and is included in `quality`
 and therefore the CI quality job. Negative tests exercise real files and

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { resolveTrackedPath, sha256File } from './fingerprints.js';
+import { collectModelMetrics } from './model-metrics.js';
 
 const RISK_ORDER = { low: 0, medium: 1, high: 2 };
 const HOOK_PREFIX = 'hook:';
@@ -53,6 +54,18 @@ export class EvidenceStore {
   trends(options = {}) {
     const evidence = this.list(options);
     return buildTrends(evidence, options);
+  }
+
+  modelSummary(options = {}) {
+    return collectModelMetrics(this.root, { specDir: options.specDir });
+  }
+
+  exportModelSummary(options = {}) {
+    const path = options.path || join(this.evidenceDir, 'model-metrics.json');
+    const payload = JSON.stringify(this.modelSummary(options), null, 2) + '\n';
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, payload, 'utf-8');
+    return { path, bytes: Buffer.byteLength(payload, 'utf-8') };
   }
 
   jsonl(options = {}) {
@@ -230,16 +243,21 @@ function hashArtifacts(artifacts, record, options) {
   return hashes;
 }
 
+const RECORD_SUMMARIZERS = {
+  user_prompt: record => truncate(record.prompt?.text || 'User prompt submitted'),
+  tool_use: record => record.tool_use?.error_summary || `${record.tool_use?.tool || 'Tool'} ${record.decision || 'completed'}`,
+  permission: record => `${record.permission?.tool || 'Permission'} ${record.decision || 'recorded'}`,
+  task: record => record.task?.summary || `${record.task?.id || 'Task'} ${record.decision || 'recorded'}`,
+  subagent: record => record.subagent?.summary || `${record.subagent?.id || 'Subagent'} ${record.decision || 'recorded'}`,
+  worktree: record => record.worktree?.summary || `${record.worktree?.branch || record.worktree?.path || 'Worktree'} ${record.decision || 'recorded'}`,
+  compaction: record => record.compaction?.summary || `Compaction ${record.decision || 'recorded'}`,
+  file_change: record => `${record.file_change?.changed_count || 0} file(s) changed`,
+};
+
 function summarizeRecord(record, type) {
   if (record.violations?.length) return String(record.violations[0]);
-  if (type === 'user_prompt') return truncate(record.prompt?.text || 'User prompt submitted');
-  if (type === 'tool_use') return record.tool_use?.error_summary || `${record.tool_use?.tool || 'Tool'} ${record.decision || 'completed'}`;
-  if (type === 'permission') return `${record.permission?.tool || 'Permission'} ${record.decision || 'recorded'}`;
-  if (type === 'task') return record.task?.summary || `${record.task?.id || 'Task'} ${record.decision || 'recorded'}`;
-  if (type === 'subagent') return record.subagent?.summary || `${record.subagent?.id || 'Subagent'} ${record.decision || 'recorded'}`;
-  if (type === 'worktree') return record.worktree?.summary || `${record.worktree?.branch || record.worktree?.path || 'Worktree'} ${record.decision || 'recorded'}`;
-  if (type === 'compaction') return record.compaction?.summary || `Compaction ${record.decision || 'recorded'}`;
-  if (type === 'file_change') return `${record.file_change?.changed_count || 0} file(s) changed`;
+  const summarizer = Object.hasOwn(RECORD_SUMMARIZERS, type) ? RECORD_SUMMARIZERS[type] : null;
+  if (summarizer) return summarizer(record);
   return `${record.stage || 'compliance'} ${record.passed === false ? 'failed' : 'passed'}`;
 }
 

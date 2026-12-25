@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xiqin/loom/config/model-policy.schema.json",
+  "title": "loom User-Configured Model Policy",
+  "description": "Optional user-configured model-to-tier mapping, dispatch rules, escalation thresholds, and heterogeneous review settings for .loom/workflow.yaml.",
+  "version": 1,
+  "type": "object",
+  "required": ["unmapped"],
+  "additionalProperties": false,
+  "properties": {
+    "unmapped": {
+      "type": "string",
+      "enum": ["light", "standard", "strong"],
+      "description": "Fallback capability tier used for models not listed in models or when host model identity is unknown."
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["match", "tier"],
+        "additionalProperties": false,
+        "properties": {
+          "match": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "tier": { "type": "string", "enum": ["light", "standard", "strong"] }
+        }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "low": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "medium": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "high": { "type": "string", "minLength": 1, "pattern": "\\S" }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "light": { "$ref": "#/definitions/tierProfile" },
+        "standard": { "$ref": "#/definitions/tierProfile" },
+        "strong": { "$ref": "#/definitions/tierProfile" }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_different_model": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["low", "medium", "high"] }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "tierProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt_variant": { "type": "string", "enum": ["concise", "full"] },
+        "allowed_complexity": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["low", "medium", "high"] }
+        },
+        "escalate_after_failures": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
