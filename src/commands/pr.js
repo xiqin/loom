@@ -14,6 +14,7 @@ function exportPrEvidence(options) {
   const result = store.export({
     path: outPath,
     format: 'markdown',
+    humanFriendly: true,
     limit: options.limit,
     risk: options.risk,
     type: options.type,

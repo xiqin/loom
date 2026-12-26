@@ -169,8 +169,13 @@ selection_rules:
 - `model_policy`（完整结构见 `config/model-policy.schema.json` 与 `templates/workflow.yaml` 注释示例）：
   - `unmapped`（必填）：未登记模型或宿主拿不到模型身份时的兜底档位（未知身份按当前模型放行并记录 `source: "unknown", model: null`，不伪造模型名）。
   - `models`：支持 `*` 通配的模型到档位（`light` / `standard` / `strong`）映射。
-  - `profiles`：按档位配置 `prompt_variant`（`concise` / `full`，由 `config/implementer-prompt.schema.json` 单源生成）、`allowed_complexity` 与失败升级阈值 `escalate_after_failures`。
+  - `dispatch`：按任务复杂度（`low` / `medium` / `high`）指定派发模型，支持纯字符串或 `{ model, reasoning_effort }` 对象（单独覆盖该复杂度的推理强度，优先于 `profiles.<tier>.reasoning_effort`）。
+  - `profiles`：按档位配置 `prompt_variant`（`concise` / `full`，由 `config/implementer-prompt.schema.json` 单源生成）、`allowed_complexity`、失败升级阈值 `escalate_after_failures`、可选推理强度 `reasoning_effort`（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`），以及 `elastic_owns`（`strong` 默认 `true`，允许隔离 worktree 内跨文件微调并纳入审计，敏感红线路径仍阻断）和 `macro_packet`（`strong` 默认 `true`，放宽 `low`/`medium` 细碎拆步下限，保留公开接口/安全 `high` 与五节契约）。
   - `review.require_different_model`：指定需异构审查的复杂度；已知同模型阻断，未知身份放行并显式标为 `model_independence: "unverified"`。
+- 原则三件套、运行态脚手架与无人值守巡检：
+  - `.loom/rules/product.md`、`design.md`、`security.md`：由 `loom init-project` 自动生成，支持通过 `loom_get_context` 按节召回。
+  - `.loom/harness.json`（Schema：`config/harness.schema.json`）：配置本地受管启动命令、健康检查与正常/异常探针，由 `loom doctor --harness` 诊断、`loom verify live` 执行并签发收据。
+  - `.loom/routines/*.yaml`（Schema：`config/routine.schema.json`）：配置定时/事件巡检任务，须先通过手动 `loom routine dry-run` 方可 `enable`、`run` 或 `export-ci`（`auto_merge: false`、`max_retries <= 3`）。
 - 诊断与被动度量：
   - `loom doctor` 检查 `model_policy` 合法性并生成非破坏性修复建议（`fix-model-policy`）。
   - `loom evidence --by-model` 被动汇总各模型/档位的首轮通过率、重试/升级、阻断分布与独立性状态，并仅输出人工可审阅建议（不自动修改策略）。

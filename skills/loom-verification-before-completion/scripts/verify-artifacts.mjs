@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateReportEvidence } from '../../../src/core/artifact-checker.js';
+import { parseVerdict, validateReportEvidence } from '../../../src/core/artifact-checker.js';
 import { extractRequirementIds, validateRequirementsFile } from '../../../src/core/requirements.js';
 import { validateTraceabilityFile } from '../../../src/core/traceability.js';
 
@@ -70,13 +70,16 @@ function checkReport(name, { requiredConclusion, specDir, specRequirementIds, er
   const reportPath = join(specDir, name);
   if (!existsSync(reportPath)) return;
   const report = readFileSync(reportPath, 'utf8');
-  if (/FAIL|失败|不通过/i.test(report) && !/WARN|预先存在|既有|范围外|BLOCKED|known/i.test(report)) {
+  const verdict = parseVerdict(report);
+  const hasExplicitFailRow = /\|\s*(?:❌|✗|FAIL|失败|不通过)\s*\||^\s*(?:[-*]\s*)?(?:status|状态|结果)\s*[:：]\s*(?:FAIL|失败|不通过)\b/mi.test(report);
+  const hasRawFail = verdict === 'FAIL' || (verdict !== 'PASS' && /\bFAIL(?:ED|ING|S)?\b|失败|不通过/i.test(report)) || hasExplicitFailRow;
+  if (hasRawFail && !/WARN|预先存在|既有|范围外|BLOCKED|known/i.test(report)) {
     errors.push(`${name} contains failing result without known-warning context`);
   }
-  if (requiredConclusion && !/PASS|通过|WARN/i.test(report)) {
+  if (requiredConclusion && !verdict && !/PASS|通过|WARN/i.test(report)) {
     warnings.push(`${name} should include an explicit PASS/WARN conclusion`);
   }
-  if (/^\s*(?:verdict|结论)\s*[:：]\s*(?:PASS|通过)/mi.test(report)) {
+  if (verdict === 'PASS') {
     const receipt = validateReportEvidence(specDir, report, { requireVersionBinding, projectRoot: worktreeRoot || process.cwd() });
     for (const error of receipt.errors) errors.push(`${name} evidence: ${error}`);
     for (const id of specRequirementIds) {

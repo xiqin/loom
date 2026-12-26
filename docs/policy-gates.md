@@ -74,10 +74,20 @@ locks, reports/progress/state, artifact analysis and convergence output.
 Spec, plan, requirements, tasks and traceability are not ownership exemptions.
 
 Out-of-scope changes block. Revise the declared scope and obtain any required
-plan approval again; there is no unsigned waiver. Old pipeline states missing
+plan approval again; there is no unsigned waiver. When `model_policy` enables
+`elastic_owns: true` (default on the `strong` tier), cross-file adjustments inside
+the Git worktree are audited in `elastic_expanded` instead of halting for plan
+re-approval, while protected redline paths (`.env*`, `.loom/workflow.yaml`,
+`.loom/policy.json`, configured `sensitivePaths`, and frozen spec contracts)
+continue to block unconditionally. Old pipeline states missing
 the baseline fail closed if ownership is enabled. Initialization/adjustment
 does not invent an earlier baseline; start a new run or perform a separately
 audited migration.
+
+For CI-side tamper protection against unauthorized test deletion, `.skip`/`.only`
+injection, or edits to frozen spec contracts, run `loom policy check-tamper --base <ref> --head HEAD`.
+`loom policy check` also automatically evaluates any promoted validators saved under
+`.loom/validators/promoted-*.json`.
 
 ## Review Receipts
 

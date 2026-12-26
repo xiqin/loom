@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xiqin/loom/config/harness.schema.json",
+  "title": "Loom App Harness Configuration",
+  "description": "Declarative contract for local live application startup, healthcheck, probes, and artifact capture.",
+  "version": 1,
+  "type": "object",
+  "required": ["schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "start": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "cwd": { "type": "string", "minLength": 1 },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "ready_timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000 },
+        "teardown_timeout_ms": { "type": "integer", "minimum": 100, "maximum": 30000 }
+      }
+    },
+    "healthcheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "pattern": "^https?://" },
+        "expected_status": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer", "minimum": 100, "maximum": 599 }
+        },
+        "command": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "interval_ms": { "type": "integer", "minimum": 50, "maximum": 5000 },
+        "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000 }
+      }
+    },
+    "seed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "files": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "fault_injection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "entrypoints": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "env_flags": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "probes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "kind": {
+            "type": "string",
+            "enum": ["happy-path", "failure", "degradation", "resource", "ui"]
+          },
+          "description": { "type": "string" },
+          "command": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "url": { "type": "string", "pattern": "^https?://" },
+          "method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] },
+          "expected_status": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "integer", "minimum": 100, "maximum": 599 }
+          },
+          "expect_body_includes": { "type": "string" },
+          "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 300000 },
+          "env": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "unverified": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

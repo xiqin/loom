@@ -14,7 +14,20 @@ ajv.addKeyword('version');
 const validateSchema = ajv.compile(JSON.parse(
   readFileSync(new URL('../../config/requirements.schema.json', import.meta.url), 'utf8')
 ));
-const SOURCE_KINDS = ['user-request', 'document', 'issue', 'repository'];
+const validateOutcomeSchema = ajv.getSchema(
+  'https://github.com/xiqin/loom/config/requirements.schema.json#/definitions/outcome'
+);
+export const SOURCE_KINDS = Object.freeze([
+  'user-request',
+  'document',
+  'issue',
+  'repository',
+  'github-issue',
+  'pr-review',
+  'sentry-error',
+  'ci-log',
+  'ticket',
+]);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function canonicalJSON(value) {
@@ -74,14 +87,16 @@ function sourceText(bytes) {
 }
 
 export function captureRequirementSource({
-  projectRoot = process.cwd(), specDir, sourceFile, id, version, kind = 'user-request', locator
+  projectRoot = process.cwd(), specDir, sourceFile, sourceContent, id, version, kind = 'user-request', locator
 }) {
   if (!/^SRC-\d{3,}$/.test(id || '') || !Number.isSafeInteger(version) || version < 1) throw new Error('Source needs a SRC-nnn id and positive integer version');
   if (!SOURCE_KINDS.includes(kind)) throw new Error('Unsupported requirement source kind');
   if (locator !== undefined && (typeof locator !== 'string' || !locator.trim())) throw new Error('Source locator must be a nonempty string');
   const root = realpathSync(resolve(projectRoot));
   const spec = resolveIntentDirectory(root, specDir);
-  const bytes = readFileSync(resolve(root, sourceFile));
+  const bytes = sourceFile === undefined && typeof sourceContent === 'string'
+    ? Buffer.from(sourceContent, 'utf8')
+    : readFileSync(resolve(root, sourceFile));
   sourceText(bytes);
   const artifact = sourceArtifact(id, version);
   const path = join(spec, artifact);
@@ -133,6 +148,30 @@ function validateSources(specDir, sources, errors) {
   return { records, latest };
 }
 
+function checkIntentAssumptionsAndQuestions(id, intent, block, errors, warnings) {
+  uniqueIds(intent.assumptions, `${id} assumptions`, errors);
+  uniqueIds(intent.questions, `${id} questions`, errors);
+  for (const assumption of intent.assumptions) {
+    if (assumption.status !== 'proposed' && (!assumption.actor?.trim() || !assumption.reason?.trim())) {
+      errors.push(`${id}: decided assumption ${assumption.id} needs actor and reason`);
+    }
+    if (assumption.status === 'rejected' || (assumption.critical && assumption.status !== 'accepted')) {
+      block(`assumption ${assumption.id} is not accepted`);
+    } else if (assumption.status === 'proposed') {
+      warnings.push(`${id}: noncritical assumption ${assumption.id} remains explicitly proposed`);
+    }
+  }
+  for (const question of intent.questions) {
+    if (question.status === 'resolved' && (!question.actor?.trim() || !question.answer?.trim())) {
+      errors.push(`${id}: resolved question ${question.id} needs actor and answer`);
+    }
+    if (question.status === 'open') {
+      if (question.critical) block(`critical question ${question.id} is unresolved`);
+      else warnings.push(`${id}: noncritical question ${question.id} is still open`);
+    }
+  }
+}
+
 function checkIntent(requirement, sources, errors, blockers, warnings) {
   const { id, intent } = requirement;
   const active = requirement.status !== 'superseded';
@@ -155,19 +194,21 @@ function checkIntent(requirement, sources, errors, blockers, warnings) {
     if (source.text !== null && !source.text.includes(ref.quote)) errors.push(`${id}: source quote does not occur verbatim in ${sourceKey(ref)}`);
     if (sources.latest.get(ref.id) !== ref.version) block(`source ${sourceKey(ref)} is superseded; review the latest registered version`);
   }
-  uniqueIds(intent.assumptions, `${id} assumptions`, errors);
-  uniqueIds(intent.questions, `${id} questions`, errors);
-  for (const assumption of intent.assumptions) {
-    if (assumption.status !== 'proposed' && (!assumption.actor?.trim() || !assumption.reason?.trim())) errors.push(`${id}: decided assumption ${assumption.id} needs actor and reason`);
-    if (assumption.status === 'rejected' || (assumption.critical && assumption.status !== 'accepted')) block(`assumption ${assumption.id} is not accepted`);
-    else if (assumption.status === 'proposed') warnings.push(`${id}: noncritical assumption ${assumption.id} remains explicitly proposed`);
+  checkIntentAssumptionsAndQuestions(id, intent, block, errors, warnings);
+}
+
+function validateLegacyLedger(version, ledger, entries, errors) {
+  if (version !== 1) errors.push(`Unsupported requirements schema_version: ${version}`);
+  const reqList = Array.isArray(entries) ? entries : Object.values(entries || {});
+  if (ledger?.sources !== undefined || reqList.some(entry => entry?.intent !== undefined)) {
+    errors.push('Source/intent fields require explicit requirements schema_version: 2');
   }
-  for (const question of intent.questions) {
-    if (question.status === 'resolved' && (!question.actor?.trim() || !question.answer?.trim())) errors.push(`${id}: resolved question ${question.id} needs actor and answer`);
-    if (question.status === 'open') {
-      if (question.critical) block(`critical question ${question.id} is unresolved`);
-      else warnings.push(`${id}: noncritical question ${question.id} is still open`);
-    }
+  if (ledger?.outcome !== undefined && validateOutcomeSchema && !validateOutcomeSchema(ledger.outcome)) {
+    errors.push(
+      ...validateOutcomeSchema.errors.map(
+        error => `requirements.json outcome ${error.instancePath || '/'} ${error.message}`
+      )
+    );
   }
 }
 
@@ -180,14 +221,18 @@ export function validateRequirementIntent(specDir, ledger, { ready = true } = {}
   const blockers = [];
   const warnings = [];
   const version = ledger?.schema_version === undefined ? 1 : ledger.schema_version;
-  const entries = ledger?.requirements;
   if (version !== 2) {
-    if (version !== 1) errors.push(`Unsupported requirements schema_version: ${version}`);
-    if (ledger?.sources !== undefined ||
-        (Array.isArray(entries) ? entries : Object.values(entries || {})).some(entry => entry?.intent !== undefined)) {
-      errors.push('Source/intent fields require explicit requirements schema_version: 2');
-    }
-    return { ...assurance, ok: !errors.length, schema_version: version, errors, blockers, warnings, readiness: 'legacy-unassessed', intents: {} };
+    validateLegacyLedger(version, ledger, ledger?.requirements, errors);
+    return {
+      ...assurance,
+      ok: !errors.length,
+      schema_version: version,
+      errors,
+      blockers,
+      warnings,
+      readiness: errors.length ? 'invalid' : 'legacy-unassessed',
+      intents: {}
+    };
   }
   if (!validateSchema(ledger)) {
     errors.push(...validateSchema.errors.map(error => `requirements.json schema ${error.instancePath || '/'} ${error.message}`));
@@ -233,9 +278,16 @@ export function compareRequirementIntents(before, after) {
     canonicalJSON(materialRequirement(oldEntries.get(id))) !== canonicalJSON(materialRequirement(newEntries.get(id)))).sort();
   const sourceImpacted = [...new Set([...oldEntries.values(), ...newEntries.values()]
     .filter(req => req.intent.source_refs.some(ref => changedSources.includes(ref.id))).map(req => req.id))].sort();
+  const outcomeChanged = canonicalJSON(before.outcome ?? null) !== canonicalJSON(after.outcome ?? null);
+  const outcomeImpacted = outcomeChanged
+    ? [...new Set([...oldEntries.values(), ...newEntries.values()]
+        .filter(req => req.status !== 'superseded')
+        .map(req => req.id))].sort()
+    : [];
   return {
-    added, removed, changed, changed_sources: changedSources, source_impacted: sourceImpacted,
-    requires_reapproval: [...new Set([...added, ...removed, ...changed, ...sourceImpacted])].sort(),
+    added, removed, changed, outcome_changed: outcomeChanged,
+    changed_sources: changedSources, source_impacted: sourceImpacted,
+    requires_reapproval: [...new Set([...added, ...removed, ...changed, ...sourceImpacted, ...outcomeImpacted])].sort(),
     semantic_assessment: 'not_performed', approval_authority: 'not_authenticated'
   };
 }

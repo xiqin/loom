@@ -28,6 +28,8 @@ import { validateFrozenPacketsForComplexTasks } from './implementation-packets.j
 import { validateQualityReport } from './quality-runner.js';
 import { validateFailureSignalReport } from './failure-signals.js';
 import { captureOwnershipBase, validateOwnership } from './ownership.js';
+import { resolveElasticOwns } from './model-policy.js';
+import { captureCorrectionMemory, findPromotionCandidates } from './memory-promotion.js';
 import { checkDiffShortcuts } from './diff-quality.js';
 import { validateBlockingFindings, validateReviewReceipts } from './review-gates.js';
 import {
@@ -61,6 +63,8 @@ const APPROVAL_FINGERPRINT_EXCLUDES = new Set([
 const STAGE_RECOMMENDED_READS = {
   brainstorming: [
     '.loom/rules/product.md',
+    '.loom/rules/design.md',
+    '.loom/rules/security.md',
     '.loom/rules/constitution.md',
     'progress.md'
   ],
@@ -78,6 +82,8 @@ const STAGE_RECOMMENDED_READS = {
     'handoffs/brainstorming.json',
     'handoffs/detail-expansion.json',
     '.loom/rules/constitution.md',
+    '.loom/rules/design.md',
+    '.loom/rules/security.md',
     '.loom/contexts/subagent-context.md'
   ],
   'analyze-artifacts': [
@@ -129,7 +135,9 @@ const STAGE_RECOMMENDED_READS = {
     'verify-report.md',
     'progress.md',
     'handoffs/verification.json',
-    '.loom/rules/constitution.md'
+    '.loom/rules/constitution.md',
+    '.loom/rules/design.md',
+    '.loom/rules/security.md'
   ],
   synced: [
     'verify-report.md',
@@ -275,14 +283,18 @@ function checkReviewFeedbackApproval(specDir, currentStep, { allowUnresolved = f
   const content = readFileSync(feedbackPath, 'utf8');
   const verdict = parseVerdict(content);
   const blockers = content.match(/\b(BLOCKER|FAIL|FAILED|CHANGES_REQUESTED|CHANGE_REQUESTED|REQUEST_CHANGES|REJECTED)\b/gi) || [];
-  if (allowUnresolved && verdict && ['PASS', 'FAIL', 'PARTIAL'].includes(verdict)) return { ok: true };
   if (verdict === 'PASS' && blockers.length === 0) return { ok: true };
 
+  const uniqueBlockers = [...new Set(blockers.map(b => b.toUpperCase()))];
   const reasons = [];
   if (!verdict) reasons.push('missing verdict');
   else if (verdict !== 'PASS') reasons.push(`verdict: ${verdict}`);
-  if (blockers.length > 0) reasons.push(`blocking markers: ${[...new Set(blockers.map(b => b.toUpperCase()))].join(', ')}`);
-  return { ok: false, verdict, blockers: [...new Set(blockers.map(b => b.toUpperCase()))], reasons };
+  if (uniqueBlockers.length > 0) reasons.push(`blocking markers: ${uniqueBlockers.join(', ')}`);
+
+  if (allowUnresolved && verdict && ['PASS', 'FAIL', 'PARTIAL'].includes(verdict)) {
+    return { ok: true, hasRejection: true, verdict, blockers: uniqueBlockers, reasons };
+  }
+  return { ok: false, hasRejection: true, verdict, blockers: uniqueBlockers, reasons };
 }
 
 function checkApprovalFreshness(state, specDir, projectRoot) {
@@ -326,12 +338,21 @@ const ADVANCE_VALIDATORS = {
   'frozen-expectations-pass': ({ specDir }) => policyResult(
     'frozen-expectations-pass', validateFrozenPacketsForComplexTasks(specDir)
   ),
-  'diff-within-ownership': ({ specDir, projectRoot, worktreeRoot, store }) => policyResult(
-    'diff-within-ownership', validateOwnership({
-      specDir, projectRoot: worktreeRoot || projectRoot,
-      baseCommit: store.read()?.metadata?.ownership_base_commit
-    })
-  ),
+  'diff-within-ownership': ({ specDir, projectRoot, worktreeRoot, store, workflow }) => {
+    const executingHandoff = store?.readHandoff?.('executing');
+    const executedBy = executingHandoff?.executed_by || null;
+    const elastic = resolveElasticOwns(workflow?.model_policy, {
+      tier: executedBy?.tier || null,
+      modelIdentity: executedBy,
+    });
+    return policyResult(
+      'diff-within-ownership', validateOwnership({
+        specDir, projectRoot: worktreeRoot || projectRoot,
+        baseCommit: store.read()?.metadata?.ownership_base_commit,
+        elasticOwns: elastic.enabled,
+      })
+    );
+  },
   'diff-quality-pass': ({ specDir, projectRoot, worktreeRoot, store }) => policyResult(
     'diff-quality-pass', checkDiffShortcuts({
       specDir, projectRoot: worktreeRoot || projectRoot,
@@ -875,6 +896,19 @@ export class PipelineEngine {
       return { ok: false, error: `Approval requirements for "${state.current_stage}" not met: ${reasons.join('; ')}`, hint: `通过该人工 gate 前必须补齐 approval_requires 产物且无占位符。缺失: ${approvalCheck.missing.join(', ')}，有占位符: ${approvalCheck.withPlaceholders.join(', ')}` };
     }
     const reviewFeedbackCheck = checkReviewFeedbackApproval(this.specDir, currentStep, { allowUnresolved: state.current_stage === 'review-gate' });
+    if (!reviewFeedbackCheck.ok || reviewFeedbackCheck.hasRejection) {
+      try {
+        captureCorrectionMemory({
+          projectRoot: this.projectRoot,
+          reason: `Gate "${state.current_stage}" review feedback reported issues: ${reviewFeedbackCheck.reasons.join('; ')}`,
+          why: 'Human/reviewer gate feedback captured immediately so repeated feedback can be promoted to a hard guardrail.',
+          stage: state.current_stage,
+          specDir: relative(this.projectRoot, this.specDir).replaceAll('\\', '/'),
+          tags: ['gate-rejection', state.current_stage],
+          author: 'loom-pipeline-engine',
+        });
+      } catch { /* Best-effort memory capture. */ }
+    }
     if (!reviewFeedbackCheck.ok) {
       return {
         ok: false,
@@ -935,6 +969,17 @@ export class PipelineEngine {
     if (!state) return { ok: false, error: 'Pipeline not initialized', hint: '执行 loom run --spec-dir <spec目录> 初始化流水线' };
     this.store.fail(reason, state.current_stage);
     this._recordCompliance(state.current_stage, false, reason);
+    try {
+      captureCorrectionMemory({
+        projectRoot: this.projectRoot,
+        reason: `Stage "${state.current_stage}" failed: ${reason}`,
+        why: 'Captured automatically on stage failure to prevent repeating the same mistake.',
+        stage: state.current_stage,
+        specDir: relative(this.projectRoot, this.specDir).replaceAll('\\', '/'),
+        tags: ['stage-failure', state.current_stage],
+        author: 'loom-pipeline-engine',
+      });
+    } catch { /* Best-effort memory capture; never mask stage failure recording. */ }
     return { ok: true, stage: state.current_stage, reason };
   }
 
@@ -1005,9 +1050,18 @@ export class PipelineEngine {
         failed: tasks.filter(t => t.status === 'failed').length,
         blocked: tasks.filter(t => t.status === 'blocked').length
       },
+      promotion_reminders: this._safePromotionReminders(),
       started_at: state.started_at,
       updated_at: state.updated_at
     };
+  }
+
+  _safePromotionReminders() {
+    try {
+      return findPromotionCandidates(this.projectRoot, { minOccurrences: 2 });
+    } catch {
+      return [];
+    }
   }
 
   // ── 内部工具 ──────────────────────────────────────────────────────────────

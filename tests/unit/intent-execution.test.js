@@ -230,7 +230,8 @@ describe('frozen packet public generation and validation', () => {
     const generated = generateImplementationPacket(data.specDir, 'T1');
     const packet = JSON.parse(readFileSync(generated.path));
     packet.allowed_files.push('src/unrelated.js');
-    const { packet_sha256, ...body } = packet;
+    const body = { ...packet };
+    delete body.packet_sha256;
     packet.packet_sha256 = createHash('sha256').update(canonicalJSON(body)).digest('hex');
     put(data.specDir, 'implementation-packets/T1.json', packet);
     expect(validateImplementationPacket(data.specDir, 'T1')).toMatchObject({ ok: false, errors: [expect.stringContaining('differs from its declared inputs')] });

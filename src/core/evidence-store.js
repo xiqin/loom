@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { resolveTrackedPath, sha256File } from './fingerprints.js';
 import { collectModelMetrics } from './model-metrics.js';
 
@@ -97,9 +97,14 @@ export class EvidenceStore {
 
     const summary = this.summary({ ...options, limit: 0 });
     const evidence = this.list(options);
-    if (format === 'markdown' || format === 'md') return renderMarkdownReport(summary, evidence);
-    if (format === 'html') return renderHtmlReport(summary, evidence);
-    return JSON.stringify({ summary, evidence }, null, 2) + '\n';
+    const anchors = collectTraceabilityAnchors(this.root, evidence, options.specDir);
+    if (format === 'markdown' || format === 'md') {
+      return options.humanFriendly
+        ? renderChinesePrMarkdownReport(summary, evidence, anchors)
+        : renderMarkdownReport(summary, evidence, anchors);
+    }
+    if (format === 'html') return renderHtmlReport(summary, evidence, anchors);
+    return JSON.stringify({ summary, evidence, ...(anchors.length ? { traceability_anchors: anchors } : {}) }, null, 2) + '\n';
   }
 
   _loadHistory() {
@@ -353,7 +358,140 @@ function rate(count, total) {
   return total > 0 ? Number((count / total).toFixed(4)) : 0;
 }
 
-function renderMarkdownReport(summary, evidence) {
+function collectSpecRequirementIds(specAbs) {
+  const reqPath = join(specAbs, 'requirements.json');
+  if (existsSync(reqPath)) {
+    try {
+      const data = JSON.parse(readFileSync(reqPath, 'utf-8'));
+      const reqs = Array.isArray(data.requirements)
+        ? data.requirements.map(r => r?.id).filter(Boolean)
+        : Object.keys(data.requirements || {});
+      if (reqs.length > 0) return reqs.sort();
+    } catch {
+      /* Fallback to spec.md below. */
+    }
+  }
+  const specMd = join(specAbs, 'spec.md');
+  if (existsSync(specMd)) {
+    const matches = readFileSync(specMd, 'utf-8').match(/\bREQ-\d{3,}\b/g) || [];
+    return [...new Set(matches)].sort();
+  }
+  return [];
+}
+
+function collectTraceabilityAnchors(projectRoot, evidence, explicitSpecDir) {
+  if (!projectRoot) return [];
+  const rawSpecs = new Set();
+  if (explicitSpecDir) rawSpecs.add(explicitSpecDir);
+  for (const item of evidence || []) {
+    if (item.spec_dir) rawSpecs.add(item.spec_dir);
+  }
+  const anchors = [];
+  for (const raw of rawSpecs) {
+    const abs = resolve(projectRoot, raw);
+    const rel = relative(projectRoot, abs).split(sep).join('/');
+    if (rel.startsWith('..')) continue;
+    const reqIds = collectSpecRequirementIds(abs);
+    if (!existsSync(abs) && reqIds.length === 0) continue;
+    anchors.push({
+      spec_id: basename(abs),
+      spec_dir: rel,
+      requirements: reqIds,
+      feedback_command: `loom feedback ingest --spec-dir ${rel} --behavior ${(reqIds[0] || 'REQ-001')}-B01 --source-type pr-review --text "<feedback>"`,
+    });
+  }
+  return anchors.sort((a, b) => a.spec_dir.localeCompare(b.spec_dir));
+}
+
+const ZH_VERDICT_LABELS = {
+  PASS: '✅ 通过 (PASS)',
+  WARN: '⚠️ 已审计 (WARN)',
+  FAIL: '❌ 不通过 (FAIL)',
+};
+
+const ZH_RISK_LABELS = { low: '低', medium: '中', high: '高' };
+
+const ZH_TYPE_LABELS = {
+  verification: '完成前验真',
+  task: '任务交付',
+  tool_use: '命令执行审计',
+  permission: '权限请求审计',
+  subagent: '子代理执行',
+  worktree: '隔离工作树',
+  compaction: '上下文压缩',
+  file_change: '文件变更扫描',
+  user_prompt: '用户输入路由',
+  hook: '钩子检查',
+  compliance: '合规记录',
+};
+
+function renderCollapsedAnchors(anchors) {
+  if (!anchors.length) return [];
+  const lines = [
+    '',
+    '<details>',
+    '<summary>展开查看需求追溯锚点与线上问题一键回流命令（Traceability & Feedback Anchors）</summary>',
+    '',
+  ];
+  for (const anchor of anchors) {
+    const reqText = anchor.requirements.length ? anchor.requirements.join(', ') : '（未声明 REQ）';
+    lines.push(`<!-- loom-feedback-anchor spec_id="${anchor.spec_id}" spec_dir="${anchor.spec_dir}" reqs="${anchor.requirements.join(',')}" -->`);
+    lines.push(`- **规格标识（\`spec_id\`）**：\`${anchor.spec_id}\`（\`${anchor.spec_dir}\`） ｜ **覆盖需求**：${reqText}`);
+    lines.push(`  - 合并后收到报障或审查退回时一键转复现探针：\`${anchor.feedback_command}\``);
+  }
+  lines.push('', '</details>');
+  return lines;
+}
+
+function renderChinesePrMarkdownReport(summary, evidence, anchors = []) {
+  const overallPass = summary.verdicts.FAIL === 0;
+  const overallHeadline = overallPass
+    ? '✅ **通过**'
+    : `❌ **存在未通过项（${summary.verdicts.FAIL} 项）**`;
+  const lines = [
+    '# Loom PR 交付凭证',
+    '',
+    `> **总体结论**：${overallHeadline}（共记录 ${summary.total} 项关键工程证据：通过 ${summary.verdicts.PASS} 项、已审计关注 ${summary.verdicts.WARN} 项、不通过 ${summary.verdicts.FAIL} 项）`,
+    `> **生成时间**：${new Date().toISOString()}`,
+    '',
+    '## 过程合规与验证摘要',
+    '',
+  ];
+
+  if (evidence.length === 0) {
+    lines.push('（暂无合规与验证证据记录）');
+  } else {
+    lines.push('| 结论 | 风险等级 | 事件类型 | 关联规格 | 摘要说明 | 阶段 / 技能 |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+    for (const item of evidence) {
+      lines.push([
+        ZH_VERDICT_LABELS[item.verdict] || item.verdict,
+        ZH_RISK_LABELS[item.risk] || item.risk,
+        ZH_TYPE_LABELS[item.type] || item.type,
+        item.spec_dir || '-',
+        item.summary || '',
+        `${item.stage || '-'} / ${item.skill || '-'}`,
+      ].map(markdownCell).join(' | ').replace(/^/, '| ').replace(/$/, ' |'));
+    }
+  }
+
+  lines.push(...renderCollapsedAnchors(anchors));
+  lines.push(
+    '',
+    '<details>',
+    '<summary>展开查看原始汇总指标（# Loom Evidence Report）</summary>',
+    '',
+    `- Verdicts: PASS ${summary.verdicts.PASS} / WARN ${summary.verdicts.WARN} / FAIL ${summary.verdicts.FAIL}`,
+    `- Risks: low ${summary.risks.low} / medium ${summary.risks.medium} / high ${summary.risks.high}`,
+    `- Types: ${formatTypeCounts(summary.types)}`,
+    '',
+    '</details>',
+    ''
+  );
+  return lines.join('\n');
+}
+
+function renderMarkdownReport(summary, evidence, anchors = []) {
   const lines = [
     '# Loom Evidence Report',
     '',
@@ -391,11 +529,15 @@ function renderMarkdownReport(summary, evidence) {
       formatArtifacts(item),
     ].map(markdownCell).join(' | ').replace(/^/, '| ').replace(/$/, ' |'));
   }
+  lines.push(...renderCollapsedAnchors(anchors));
   lines.push('');
   return lines.join('\n');
 }
 
-function renderHtmlReport(summary, evidence) {
+function renderHtmlReport(summary, evidence, anchors = []) {
+  const anchorHtml = anchors.length === 0
+    ? ''
+    : `<h2>Traceability &amp; Feedback Anchors</h2><ul>${anchors.map(a => `<li><strong>${html(a.spec_id)}</strong> (<code>${html(a.spec_dir)}</code>) — REQ: ${html(a.requirements.join(', ') || '(none)')} — <code>${html(a.feedback_command)}</code></li>`).join('')}</ul>`;
   const rows = evidence.length === 0
     ? '<p>(no evidence found)</p>'
     : `<table><thead><tr><th>Verdict</th><th>Risk</th><th>Type</th><th>Spec</th><th>Time</th><th>Summary</th><th>Stage / Skill</th><th>Artifacts</th></tr></thead><tbody>${evidence.map(item => `<tr><td>${html(item.verdict)}</td><td>${html(item.risk)}</td><td>${html(item.type)}</td><td>${html(item.spec_dir || '-')}</td><td>${html(item.timestamp || '')}</td><td>${html(item.summary || '')}</td><td>${html(`${item.stage || '-'} / ${item.skill || '-'}`)}</td><td>${html(formatArtifacts(item))}</td></tr>`).join('')}</tbody></table>`;
@@ -425,6 +567,7 @@ function renderHtmlReport(summary, evidence) {
   </ul>
   <h2>Evidence</h2>
   ${rows}
+  ${anchorHtml}
 </body>
 </html>
 `;

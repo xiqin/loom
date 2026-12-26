@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { initProject, normalizeToolIds } from '../../skills/loom-init-project/scripts/init-project.mjs';
+import { diagnoseAppHarness } from '../core/harness-diagnostics.js';
 
 const TOOL_CHOICES = [
   { id: 'claude-code', label: 'Claude Code', marker: root => existsSync(join(root, '.claude')) || existsSync(join(root, 'CLAUDE.md')) },
@@ -21,10 +22,12 @@ export default async function initProjectCommand(options = {}) {
     tools,
   });
 
+  const harness = diagnoseAppHarness(cwd);
   console.log(`\n  loom init-project`);
   console.log(`  project: ${result.projectName}`);
   console.log(`  stack:   ${result.techStack}`);
   console.log(`  tools:   ${result.detectedTools.join(', ') || 'none'}`);
+  console.log(`  harness: ${harness.readiness} (${harness.score}) — run "loom doctor --harness" for runtime probe setup`);
   console.log(`\n  written: ${result.written.length}`);
   for (const file of result.written) {
     console.log(`    + ${file}`);
@@ -38,6 +41,7 @@ export default async function initProjectCommand(options = {}) {
   }
 
   console.log('\n  Done. Review .loom/** [TODO] items before relying on generated context.\n');
+  return { ...result, harness };
 }
 
 async function resolveTools(cwd, options) {

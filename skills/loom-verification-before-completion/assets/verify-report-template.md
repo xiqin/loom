@@ -1,30 +1,37 @@
-## 完成前验证报告
+# 自动验真报告：<功能中文名称>
 
-**功能：** xxx
-**验证时间：** YYYY-MM-DD HH:mm
+> **结论：通过**
+> 本次已完成编译、静态检查与行为测试验证，相关现场日志与防伪哈希已落盘留存（验证时间：YYYY-MM-DD HH:mm）。
 
-### 检查结果
+## 1. 本次测试的默认前提
 
-| 检查项 | 状态 | 说明 |
-| ------ | ---- | ---- |
-| 前置产出核验 | ✅ | test-report + reviewer 通过 |
-| BUILD_CMD | ✅ | 编译通过 |
-| VET_CMD | ✅ | 无警告 |
-| 占位符扫描 | ✅ | 无占位符 |
-| 类型一致性 | ✅ | 类型匹配 |
-| 最终一致性核验 | ✅ | spec 功能全覆盖 |
+- `<用大白话列出测试依赖的默认环境前提或设计取舍；若无则写“（无额外声明前提）”>`
 
-### Requirement Coverage
+## 2. 实测项目与结果
 
-| Requirement ID | 代码位置 | 测试证据 | 状态 |
-| -------------- | -------- | -------- | ---- |
-| REQ-001 | `path:symbol` | `test name` | PASS |
+| 检查项 | 状态 | 简明说明 |
+| :--- | :--- | :--- |
+| 前置产出核验 | ✅ 通过 | 测试报告与代码预审查已通过 |
+| 编译构建（BUILD_CMD） | ✅ 通过 | 编译零报错 |
+| 静态检查（VET_CMD） | ✅ 通过 | 类型与代码规范检查通过 |
+| 占位符与一致性扫描 | ✅ 通过 | 无遗留占位符，类型与规格对齐 |
 
-### Evidence Receipt
+## 3. 覆盖范围与未测盲区
 
-- evidence-command: `<实际执行的构建/检查命令>`
-- evidence-exit-code: `0`
-- evidence-file: `evidence/verification.log`
-- evidence-sha256: `<64位 SHA-256>`
+| 需求编号 | 核心代码落点 | 对应测试证据 | 状态 |
+| :--- | :--- | :--- | :--- |
+| REQ-001 | `path/to/file:symbol` | `test case name` | ✅ 通过 |
+
+- 未测盲区：`<如实列出本次本地测试未覆盖的外部真实服务、跨平台环境或长稳压力项；严禁留空冒充全覆盖>`
+
+<details>
+<summary>展开查看机器验真凭据（供流水线自动校验防伪，人工免读）</summary>
 
 verdict: PASS
+evidence-command: `<实际执行的构建/检查命令>`
+evidence-exit-code: 0
+evidence-file: evidence/verification.log
+evidence-sha256: `<64位 SHA-256>`
+evidence-receipt: `<可选：receipts/tests/*.json 路径>`
+
+</details>

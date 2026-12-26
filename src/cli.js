@@ -68,6 +68,9 @@ program
   .command('doctor')
   .description('Diagnose loom installation and project health')
   .option('--tool <target>', 'Target tool (auto-detect if omitted)')
+  .option('--cwd <path>', 'Project root (default: current working directory)')
+  .option('--harness', 'Diagnose local runtime App Harness observability & operability readiness')
+  .option('--harness-config <path>', 'Optional explicit harness config path (default: .loom/harness.json|yaml)')
   .option('--json', 'Output machine-readable JSON diagnostics')
   .option('--fix-plan', 'Write a non-mutating doctor fix plan')
   .option('--fix-plan-out <path>', 'Doctor fix plan output path', '.loom/doctor/fix-plan.json')
@@ -371,10 +374,11 @@ const intentCmd = program.command('intent')
 
 intentCmd.command('capture')
   .requiredOption('--spec-dir <path>', 'Existing consumer spec directory')
-  .requiredOption('--source-file <path>', 'Exact original UTF-8 input file')
+  .option('--source-file <path>', 'Exact original UTF-8 input file')
+  .option('--from-json <path>', 'Structured JSON payload from MCP/GitHub/Sentry/CI/ticket connector')
   .requiredOption('--id <id>', 'Stable source ID, such as SRC-001')
   .requiredOption('--source-version <number>', 'Immutable positive source version')
-  .option('--kind <kind>', 'user-request, document, issue or repository', 'user-request')
+  .option('--kind <kind>', 'user-request, document, issue, repository, github-issue, pr-review, sentry-error, ci-log or ticket', 'user-request')
   .option('--locator <text>', 'Declared external origin/version identifier')
   .option('--cwd <path>', 'Consumer project root')
   .action(async options => {
@@ -473,6 +477,8 @@ verifyCmd
   .option('--requirement <id>', 'Declared requirement (repeatable)', (value, list) => [...list, value], [])
   .option('--behavior <id>', 'Declared behavior (repeatable)', (value, list) => [...list, value], [])
   .option('--resolves <id>', 'Finding explicitly verified by this run (repeatable)', (value, list) => [...list, value], [])
+  .option('--assumption <text>', 'Declared assumption made during verification (repeatable)', (value, list) => [...list, value], [])
+  .option('--unverified <text>', 'Explicitly unverified scope item (repeatable)', (value, list) => [...list, value], [])
   .argument('<command>', 'Executable to run, after --')
   .argument('[args...]', 'Executable arguments')
   .passThroughOptions()
@@ -481,8 +487,10 @@ verifyCmd
     await verifyCommand('run', options, command, args);
   });
 
-program.command('review')
-  .description('Record explicit reviewer judgments as version-bound receipts')
+const reviewCmd = program.command('review')
+  .description('Record reviewer judgments, generate anti-cognitive-surrender review briefs, or scaffold A/B taste demos');
+
+reviewCmd
   .command('record')
   .requiredOption('--spec-dir <path>', 'Artifact directory: specs/<name> or qa/<name>')
   .option('--cwd <path>', 'Git worktree root')
@@ -499,7 +507,64 @@ program.command('review')
   .option('--signing-key <path>', 'External Ed25519 private key; unsigned candidates cannot satisfy strict review gates')
   .action(async options => {
     const { default: reviewCommand } = await import('./commands/review.js');
-    reviewCommand(options);
+    reviewCommand('record', options);
+  });
+
+reviewCmd
+  .command('brief')
+  .description('Generate an anti-cognitive-surrender review brief (assumptions, unverified scope, Mermaid impact graph, comprehension checks)')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--base <ref>', 'Git base ref', 'HEAD~1')
+  .option('--head <ref>', 'Git head ref or WORKTREE', 'HEAD')
+  .option('--out <path>', 'Write rendered Markdown brief to path')
+  .option('--json', 'Output JSON brief')
+  .option('--cwd <path>', 'Project root')
+  .action(async options => {
+    const { default: reviewCommand } = await import('./commands/review.js');
+    reviewCommand('brief', options);
+  });
+
+reviewCmd
+  .command('ab-demo')
+  .description('Generate an interactive side-by-side HTML A/B demo for subjective UI/UX taste decisions')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--title <text>', 'Demo page title')
+  .option('--label-a <text>', 'Variant A label')
+  .option('--label-b <text>', 'Variant B label')
+  .option('--file-a <path>', 'HTML fragment file for Variant A')
+  .option('--file-b <path>', 'HTML fragment file for Variant B')
+  .option('--cwd <path>', 'Project root')
+  .action(async options => {
+    const { default: reviewCommand } = await import('./commands/review.js');
+    reviewCommand('ab-demo', options);
+  });
+
+verifyCmd
+  .command('live')
+  .description('Start optional managed app, run live HTTP/command probes, capture artifacts, tear down cleanly, and write a version-bound receipt')
+  .requiredOption('--spec-dir <path>', 'Artifact directory: specs/<name> or qa/<name>')
+  .option('--cwd <path>', 'Git worktree root')
+  .option('--config <path>', 'Harness config file (default: .loom/harness.json|yaml)')
+  .option('--start <command>', 'Managed app executable to start (shell: false)')
+  .option('--start-arg <arg>', 'Managed app argument (repeatable)', (value, list) => [...list, value], [])
+  .option('--health-url <url>', 'HTTP readiness URL to poll before probes')
+  .option('--health-cmd <command>', 'Readiness command to poll before probes')
+  .option('--health-arg <arg>', 'Readiness command argument (repeatable)', (value, list) => [...list, value], [])
+  .option('--health-timeout <milliseconds>', 'Healthcheck timeout in ms', '15000')
+  .option('--probe-url <url>', 'Inline HTTP probe URL')
+  .option('--probe-cmd <command>', 'Inline command probe executable')
+  .option('--probe-arg <arg>', 'Inline command probe argument (repeatable)', (value, list) => [...list, value], [])
+  .option('--stage <stage>', 'executing or verification', 'verification')
+  .option('--timeout <milliseconds>', 'Per-probe timeout budget in ms', '120000')
+  .option('--signing-key <path>', 'External Ed25519 private key file')
+  .option('--requirement <id>', 'Declared requirement (repeatable)', (value, list) => [...list, value], [])
+  .option('--behavior <id>', 'Declared behavior (repeatable)', (value, list) => [...list, value], [])
+  .option('--resolves <id>', 'Finding explicitly verified by this run (repeatable)', (value, list) => [...list, value], [])
+  .option('--assumption <text>', 'Declared assumption made during live run (repeatable)', (value, list) => [...list, value], [])
+  .option('--unverified <text>', 'Explicitly unverified scope item (repeatable)', (value, list) => [...list, value], [])
+  .action(async (options) => {
+    const { default: verifyCommand } = await import('./commands/verify.js');
+    await verifyCommand('live', options);
   });
 
 verifyCmd
@@ -628,16 +693,33 @@ policyCmd
     if (result.verdict === 'FAIL') process.exitCode = 1;
   });
 
+policyCmd
+  .command('check-tamper')
+  .description('CI guard: detect unauthorized deletions/skips in existing tests or edits to frozen spec contracts')
+  .option('--base <ref>', 'Git base reference to diff from', 'HEAD~1')
+  .option('--head <ref>', 'Git head reference or WORKTREE', 'HEAD')
+  .option('--allow-test-edits', 'Explicitly permit deleting tests or adding .skip/.only')
+  .option('--allow-spec-edits', 'Explicitly permit modifying frozen requirements/packets/sources')
+  .option('--json', 'JSON output')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: policyCommand } = await import('./commands/policy.js');
+    const result = await policyCommand('check-tamper', options);
+    if (result.verdict === 'FAIL') process.exitCode = 1;
+  });
+
 const issueCmd = program
   .command('issue')
   .description('Import GitHub issue metadata into loom specs');
 
 issueCmd
   .command('import')
-  .description('Create specs/<date+slug>/spec.md from a GitHub issue title/body')
-  .requiredOption('--title <text>', 'GitHub issue title')
+  .description('Create specs/<date+slug>/spec.md from a GitHub issue title/body or JSON export')
+  .option('--title <text>', 'GitHub issue title (optional when --from-json provides title)')
   .option('--body <text>', 'GitHub issue body')
   .option('--body-file <path>', 'Read GitHub issue body from a file')
+  .option('--from-json <path>', 'Read GitHub issue JSON payload (e.g. from gh issue view --json)')
+  .option('--capture-source', 'Also capture immutable raw source into sources/SRC-001/v1.txt')
   .option('--number <n>', 'GitHub issue number')
   .option('--url <url>', 'GitHub issue URL')
   .option('--slug <name>', 'Feature slug (default: derived from title)')
@@ -647,6 +729,27 @@ issueCmd
   .action(async (options) => {
     const { default: issueCommand } = await import('./commands/issue.js');
     await issueCommand('import', options);
+  });
+
+const feedbackCmd = program
+  .command('feedback')
+  .description('Ingest real-world feedback signals (issues, PR reviews, Sentry errors, CI logs) into spec sources and failure-signals');
+
+feedbackCmd
+  .command('ingest')
+  .description('Capture external feedback into sources/FB-nnn and register a linked failure-signal probe skeleton')
+  .requiredOption('--spec-dir <path>', 'Target spec directory')
+  .option('--source-type <type>', 'github-issue | pr-review | sentry-error | ci-log | ticket', 'ticket')
+  .option('--file <path>', 'Read external feedback payload from a file')
+  .option('--text <text>', 'Inline feedback payload text')
+  .option('--requirement <id>', 'Related REQ-xxx id')
+  .option('--behavior <id>', 'Related REQ-xxx-Bnn behavior id', 'REQ-001-B01')
+  .option('--locator <url>', 'External URL or ticket locator')
+  .option('--expected <json>', 'Expected observation JSON value for the failure signal')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: feedbackCommand } = await import('./commands/feedback.js');
+    await feedbackCommand('ingest', options);
   });
 
 const handoffCmd = program
@@ -797,6 +900,180 @@ memoryCmd
   .action(async (options) => {
     const { default: memoryCommand } = await import('./commands/memory.js');
     await memoryCommand('archive', options);
+  });
+
+memoryCmd
+  .command('capture-correction')
+  .description('Capture a human correction or failure root cause immediately into structured memory')
+  .requiredOption('--reason <text>', 'What went wrong / what was corrected')
+  .option('--why <text>', 'Why the new approach/rule is required')
+  .option('--missing-context <text>', 'What context or constraint was missing')
+  .option('--root-cause <key>', 'Stable grouping key for detecting repeated mistakes')
+  .option('--stage <stage>', 'Pipeline stage where correction occurred')
+  .option('--spec-dir <path>', 'Related spec directory')
+  .option('--files <csv>', 'Related files')
+  .option('--tags <csv>', 'Additional tags')
+  .option('--author <name>', 'Author name')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: memoryCommand } = await import('./commands/memory.js');
+    await memoryCommand('capture-correction', options);
+  });
+
+memoryCmd
+  .command('promote')
+  .description('Scan repeated mistakes (>=2 occurrences) or promote a memory entry into a persistent hook, principle, or validator')
+  .option('--scan', 'List repeated correction patterns eligible for promotion')
+  .option('--min-occurrences <n>', 'Minimum repeat threshold for --scan', '2')
+  .option('--id <id>', 'Memory entry ID to promote')
+  .option('--root-cause <key>', 'Root cause key to promote')
+  .option('--target <kind>', 'Promotion target: hook | principle | validator', 'principle')
+  .option('--rule-name <name>', 'Custom rule identifier for hook/validator targets')
+  .option('--pattern <regex>', 'Regex pattern for hook/validator enforcement')
+  .option('--principle-doc <doc>', 'Principle doc target: security | design | product | constitution', 'security')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: memoryCommand } = await import('./commands/memory.js');
+    await memoryCommand('promote', options);
+  });
+
+// ── 无人值守巡检（Routines）─────────────────────────────────────────────────
+
+const routineCmd = program
+  .command('routine')
+  .description('Unattended scheduled/event maintenance routines gated by manual dry-run');
+
+routineCmd
+  .command('init')
+  .description('Scaffold a .loom/routines/<id>.yaml routine template')
+  .requiredOption('--id <id>', 'Routine identifier (lowercase kebab-case)')
+  .option('--preset <kind>', 'Preset: dead-code | flaky-tests | docs-sync | dependency-audit | custom', 'dead-code')
+  .option('--force', 'Overwrite existing routine file')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('init', options);
+  });
+
+routineCmd
+  .command('list')
+  .description('List configured routines and dry-run/enabled readiness')
+  .option('--json', 'JSON output')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('list', options);
+  });
+
+routineCmd
+  .command('dry-run')
+  .description('Execute a routine inside an ephemeral isolated worktree and record a dry-run receipt')
+  .requiredOption('--id <id>', 'Routine identifier')
+  .option('--cwd <path>', 'Git worktree root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('dry-run', options);
+  });
+
+routineCmd
+  .command('enable')
+  .description('Enable a routine (requires a fresh passing dry-run matching current definition hash)')
+  .requiredOption('--id <id>', 'Routine identifier')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('enable', options);
+  });
+
+routineCmd
+  .command('disable')
+  .description('Disable a routine')
+  .requiredOption('--id <id>', 'Routine identifier')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('disable', options);
+  });
+
+routineCmd
+  .command('run')
+  .description('Run an enabled routine in an isolated worktree and emit PR evidence (never auto-merges)')
+  .requiredOption('--id <id>', 'Routine identifier')
+  .option('--keep-worktree', 'Keep the generated worktree branch when changes succeed')
+  .option('--cwd <path>', 'Git worktree root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('run', options);
+  });
+
+routineCmd
+  .command('export-ci')
+  .description('Generate a GitHub Actions scheduled/event workflow for a dry-run-verified routine')
+  .requiredOption('--id <id>', 'Routine identifier')
+  .option('--out <path>', 'Workflow output path (default: .github/workflows/loom-routine-<id>.yml)')
+  .option('--allow-unverified-draft', 'Explicitly permit exporting before a passing dry-run')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: routineCommand } = await import('./commands/routine.js');
+    await routineCommand('export-ci', options);
+  });
+
+// ── 跨宿主通用自治长跑（Continue）──────────────────────────────────────────
+
+const continueCmd = program
+  .command('continue')
+  .description('Host-agnostic autonomous continuation controller (Claude Code / Codex / OpenCode / CI)');
+
+continueCmd
+  .command('bind')
+  .description('Bind a spec to autonomous continuation for a target host')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--host <host>', 'claude-code | codex | opencode | ci-headless | generic', 'generic')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: continueCommand } = await import('./commands/continue.js');
+    await continueCommand('bind', options);
+  });
+
+continueCmd
+  .command('status')
+  .description('Inspect continuation binding and read-only pipeline readiness')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: continueCommand } = await import('./commands/continue.js');
+    await continueCommand('status', options);
+  });
+
+continueCmd
+  .command('next')
+  .description('Plan the next host continuation command or report why execution must stop')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: continueCommand } = await import('./commands/continue.js');
+    await continueCommand('next', options);
+  });
+
+continueCmd
+  .command('pause')
+  .description('Pause autonomous continuation for a bound spec')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--reason <text>', 'Pause reason', 'user paused')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: continueCommand } = await import('./commands/continue.js');
+    await continueCommand('pause', options);
+  });
+
+continueCmd
+  .command('resume')
+  .description('Resume autonomous continuation for a paused spec')
+  .requiredOption('--spec-dir <path>', 'Spec directory')
+  .option('--cwd <path>', 'Project root')
+  .action(async (options) => {
+    const { default: continueCommand } = await import('./commands/continue.js');
+    await continueCommand('resume', options);
   });
 
 // ── 方向3: MCP Server ───────────────────────────────────────────────────────

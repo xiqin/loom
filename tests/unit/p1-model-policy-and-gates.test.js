@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +19,8 @@ import {
   evaluateEscalation,
   evaluateReviewIndependence,
   matchModelPattern,
+  REASONING_EFFORT_LEVELS,
+  resolveDispatchTarget,
   resolveModelTier,
   validateModelPolicy,
 } from '../../src/core/model-policy.js';
@@ -65,8 +75,16 @@ const SAMPLE_POLICY = {
   },
   profiles: {
     light: { prompt_variant: 'concise', allowed_complexity: ['low'], escalate_after_failures: 1 },
-    standard: { prompt_variant: 'full', allowed_complexity: ['low', 'medium'], escalate_after_failures: 2 },
-    strong: { prompt_variant: 'full', allowed_complexity: ['low', 'medium', 'high'], escalate_after_failures: 3 },
+    standard: {
+      prompt_variant: 'full',
+      allowed_complexity: ['low', 'medium'],
+      escalate_after_failures: 2,
+    },
+    strong: {
+      prompt_variant: 'full',
+      allowed_complexity: ['low', 'medium', 'high'],
+      escalate_after_failures: 3,
+    },
   },
   review: {
     require_different_model: ['medium', 'high'],
@@ -75,14 +93,25 @@ const SAMPLE_POLICY = {
 
 describe('P1: user-configured model_policy schema, resolution, dispatch, and escalation', () => {
   it('matches the Ajv JSON schema and disables cleanly when omitted', () => {
-    const schema = JSON.parse(readFileSync(join(REPO_ROOT, 'config/model-policy.schema.json'), 'utf8'));
+    const schema = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'config/model-policy.schema.json'), 'utf8')
+    );
     const ajv = new Ajv({ allErrors: true, strict: true });
     ajv.addKeyword('version');
     const validate = ajv.compile(schema);
 
     expect(validate(SAMPLE_POLICY)).toBe(true);
-    expect(validateModelPolicy(undefined)).toMatchObject({ ok: true, enabled: false, normalized: null });
-    expect(validateModelPolicy(SAMPLE_POLICY)).toMatchObject({ ok: true, enabled: true, errors: [], warnings: [] });
+    expect(validateModelPolicy(undefined)).toMatchObject({
+      ok: true,
+      enabled: false,
+      normalized: null,
+    });
+    expect(validateModelPolicy(SAMPLE_POLICY)).toMatchObject({
+      ok: true,
+      enabled: true,
+      errors: [],
+      warnings: [],
+    });
   });
 
   it('rejects missing unmapped or unregistered dispatch models in both policy and workflow validation', () => {
@@ -116,7 +145,10 @@ describe('P1: user-configured model_policy schema, resolution, dispatch, and esc
 
     // Known light model allowed on low, blocked on medium.
     expect(
-      checkDispatchEligibility(policy, { complexity: 'low', modelIdentity: { model: 'fast-1', source: 'declared' } })
+      checkDispatchEligibility(policy, {
+        complexity: 'low',
+        modelIdentity: { model: 'fast-1', source: 'declared' },
+      })
     ).toMatchObject({ allowed: true, prompt_variant: 'concise', tier: 'light' });
 
     const blocked = checkDispatchEligibility(policy, {
@@ -159,6 +191,125 @@ describe('P1: user-configured model_policy schema, resolution, dispatch, and esc
       action: 'circuit_break',
     });
   });
+
+  it('supports profiles reasoning_effort defaults with per-complexity dispatch overrides and schema validation', () => {
+    const schema = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'config/model-policy.schema.json'), 'utf8')
+    );
+    const ajv = new Ajv({ allErrors: true, strict: true });
+    ajv.addKeyword('version');
+    const validate = ajv.compile(schema);
+
+    const effortPolicy = {
+      unmapped: 'standard',
+      models: [
+        { match: 'gpt-6.2-sol*', tier: 'standard' },
+        { match: 'gpt-6.3-astra*', tier: 'strong' },
+      ],
+      dispatch: {
+        low: { model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
+        medium: 'gpt-6.2-sol',
+        high: { model: 'gpt-6.3-astra', reasoning_effort: 'xhigh' },
+      },
+      profiles: {
+        light: {
+          prompt_variant: 'concise',
+          allowed_complexity: ['low'],
+          escalate_after_failures: 1,
+          reasoning_effort: 'low',
+        },
+        standard: {
+          prompt_variant: 'full',
+          allowed_complexity: ['low', 'medium'],
+          escalate_after_failures: 2,
+          reasoning_effort: 'high',
+        },
+        strong: {
+          prompt_variant: 'full',
+          allowed_complexity: ['low', 'medium', 'high'],
+          escalate_after_failures: 3,
+          reasoning_effort: 'high',
+        },
+      },
+      review: {
+        require_different_model: ['medium', 'high'],
+      },
+    };
+
+    expect(REASONING_EFFORT_LEVELS).toContain('high');
+    expect(validate(effortPolicy)).toBe(true);
+
+    const checked = validateModelPolicy(effortPolicy);
+    expect(checked).toMatchObject({ ok: true, enabled: true, errors: [], warnings: [] });
+    expect(checked.normalized.dispatch).toEqual({
+      low: 'gpt-6.2-sol',
+      medium: 'gpt-6.2-sol',
+      high: 'gpt-6.3-astra',
+    });
+
+    // Same model downshifted on low via dispatch override, inheriting profile default on medium.
+    expect(resolveDispatchTarget(effortPolicy, 'low')).toMatchObject({
+      model: 'gpt-6.2-sol',
+      tier: 'standard',
+      reasoning_effort: 'medium',
+      reasoning_effort_source: 'dispatch',
+    });
+    expect(resolveDispatchTarget(effortPolicy, 'medium')).toMatchObject({
+      model: 'gpt-6.2-sol',
+      tier: 'standard',
+      reasoning_effort: 'high',
+      reasoning_effort_source: 'profile',
+    });
+    expect(resolveDispatchTarget(effortPolicy, 'high')).toMatchObject({
+      model: 'gpt-6.3-astra',
+      tier: 'strong',
+      reasoning_effort: 'xhigh',
+      reasoning_effort_source: 'dispatch',
+    });
+
+    // checkDispatchEligibility reflects per-complexity dispatch override when model matches.
+    expect(
+      checkDispatchEligibility(effortPolicy, {
+        complexity: 'low',
+        modelIdentity: { model: 'gpt-6.2-sol', source: 'host' },
+      })
+    ).toMatchObject({ allowed: true, tier: 'standard', reasoning_effort: 'medium' });
+    expect(
+      checkDispatchEligibility(effortPolicy, {
+        complexity: 'medium',
+        modelIdentity: { model: 'gpt-6.2-sol', source: 'host' },
+      })
+    ).toMatchObject({ allowed: true, tier: 'standard', reasoning_effort: 'high' });
+
+    // Escalation surfaces both dispatch_model and effective dispatch_reasoning_effort.
+    expect(evaluateEscalation(effortPolicy, { tier: 'standard', failureCount: 1 })).toMatchObject({
+      action: 'retry',
+      reasoning_effort: 'high',
+    });
+    expect(evaluateEscalation(effortPolicy, { tier: 'standard', failureCount: 2 })).toMatchObject({
+      action: 'escalate',
+      next_tier: 'strong',
+      dispatch_model: 'gpt-6.3-astra',
+      dispatch_reasoning_effort: 'xhigh',
+    });
+
+    // Invalid reasoning_effort and extra fields fail both Ajv schema and validateModelPolicy.
+    const invalidProfileEffort = {
+      ...effortPolicy,
+      profiles: { ...effortPolicy.profiles, standard: { reasoning_effort: 'turbo' } },
+    };
+    expect(validate(invalidProfileEffort)).toBe(false);
+    expect(validateModelPolicy(invalidProfileEffort).ok).toBe(false);
+
+    const invalidDispatchObj = {
+      ...effortPolicy,
+      dispatch: { low: { model: 'gpt-6.2-sol', reasoning_effort: 'ultra', extra: true } },
+    };
+    expect(validate(invalidDispatchObj)).toBe(false);
+    const badDispatchRes = validateModelPolicy(invalidDispatchObj);
+    expect(badDispatchRes.ok).toBe(false);
+    expect(badDispatchRes.errors.join(' ')).toContain('reasoning_effort');
+  });
 });
 
 describe('P1: heterogeneous review independence and doctor model_policy diagnostics', () => {
@@ -170,19 +321,35 @@ describe('P1: heterogeneous review independence and doctor model_policy diagnost
     const unknownRev = { host: 'opencode', model: null, tier: null, source: 'unknown' };
 
     expect(
-      evaluateReviewIndependence(policy, { complexity: 'medium', executedBy: exec, reviewedBy: sameRev })
+      evaluateReviewIndependence(policy, {
+        complexity: 'medium',
+        executedBy: exec,
+        reviewedBy: sameRev,
+      })
     ).toMatchObject({ ok: false, model_independence: 'same_model' });
 
     expect(
-      evaluateReviewIndependence(policy, { complexity: 'high', executedBy: exec, reviewedBy: diffRev })
+      evaluateReviewIndependence(policy, {
+        complexity: 'high',
+        executedBy: exec,
+        reviewedBy: diffRev,
+      })
     ).toMatchObject({ ok: true, model_independence: 'verified' });
 
     expect(
-      evaluateReviewIndependence(policy, { complexity: 'medium', executedBy: exec, reviewedBy: unknownRev })
+      evaluateReviewIndependence(policy, {
+        complexity: 'medium',
+        executedBy: exec,
+        reviewedBy: unknownRev,
+      })
     ).toMatchObject({ ok: true, model_independence: 'unverified' });
 
     expect(
-      evaluateReviewIndependence(policy, { complexity: 'low', executedBy: exec, reviewedBy: sameRev })
+      evaluateReviewIndependence(policy, {
+        complexity: 'low',
+        executedBy: exec,
+        reviewedBy: sameRev,
+      })
     ).toMatchObject({ ok: true, required: false, model_independence: 'same_model' });
   });
 
@@ -264,11 +431,14 @@ describe('P1: heterogeneous review independence and doctor model_policy diagnost
     );
 
     const invalidReport = JSON.parse(
-      execFileSync(process.execPath, [cli, 'doctor', '--json', '--fix-plan'], { cwd: root, encoding: 'utf8' })
+      execFileSync(process.execPath, [cli, 'doctor', '--json', '--fix-plan'], {
+        cwd: root,
+        encoding: 'utf8',
+      })
     );
     expect(invalidReport.project.health.modelPolicy.status).toBe('error');
     const savedPlan = JSON.parse(readFileSync(invalidReport.fixPlan.path, 'utf8'));
-    expect(savedPlan.actions.some(a => a.id === 'fix-model-policy')).toBe(true);
+    expect(savedPlan.actions.some((a) => a.id === 'fix-model-policy')).toBe(true);
 
     writeFileSync(
       join(root, '.loom', 'workflow.yaml'),
@@ -303,41 +473,60 @@ describe('P1: medium/high frozen packet gate and single-source concise/full prom
     );
     writeFileSync(
       join(p.specDir, 'requirements.json'),
-      JSON.stringify({
-        requirements: [{
-          id: 'REQ-001',
-          status: 'failing',
-          types: ['functional'],
-          required_categories: ['happy-path'],
-          acceptance: ['works'],
-          behaviors: [{
-            id: 'REQ-001-B01',
-            category: 'happy-path',
-            description: 'works',
-            status: 'failing',
-            acceptance: ['works'],
-            test_plan: { strategy: 'behavior', inputs: ['x'], expected: ['y'], coverage_target: 'happy' },
-          }],
-        }],
-      }, null, 2),
+      JSON.stringify(
+        {
+          requirements: [
+            {
+              id: 'REQ-001',
+              status: 'failing',
+              types: ['functional'],
+              required_categories: ['happy-path'],
+              acceptance: ['works'],
+              behaviors: [
+                {
+                  id: 'REQ-001-B01',
+                  category: 'happy-path',
+                  description: 'works',
+                  status: 'failing',
+                  acceptance: ['works'],
+                  test_plan: {
+                    strategy: 'behavior',
+                    inputs: ['x'],
+                    expected: ['y'],
+                    coverage_target: 'happy',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        null,
+        2
+      ),
       'utf8'
     );
     writeFileSync(
       join(p.specDir, 'traceability.json'),
-      JSON.stringify({
-        requirements: {
-          'REQ-001': {
-            tasks: ['T1'],
-            tests: [],
-            evidence: [],
-            behaviors: { 'REQ-001-B01': { tasks: ['T1'], tests: [], evidence: [] } },
+      JSON.stringify(
+        {
+          requirements: {
+            'REQ-001': {
+              tasks: ['T1'],
+              tests: [],
+              evidence: [],
+              behaviors: { 'REQ-001-B01': { tasks: ['T1'], tests: [], evidence: [] } },
+            },
           },
         },
-      }, null, 2),
+        null,
+        2
+      ),
       'utf8'
     );
 
-    const engine = policyEngine(p, [{ id: 'verification', validators: ['frozen-expectations-pass'] }]);
+    const engine = policyEngine(p, [
+      { id: 'verification', validators: ['frozen-expectations-pass'] },
+    ]);
     expect(engine.initialize().ok).toBe(true);
 
     // Missing packet blocks medium task.
@@ -348,16 +537,26 @@ describe('P1: medium/high frozen packet gate and single-source concise/full prom
     expect(generateImplementationPacket(p.specDir, 'T1').ok).toBe(true);
     writeFileSync(
       join(p.specDir, 'traceability.json'),
-      JSON.stringify({
-        requirements: {
-          'REQ-001': {
-            tasks: ['T1'],
-            tests: ['tests/t1.test.js'],
-            evidence: ['evidence/t1.log'],
-            behaviors: { 'REQ-001-B01': { tasks: ['T1'], tests: ['tests/t1.test.js'], evidence: ['evidence/t1.log'] } },
+      JSON.stringify(
+        {
+          requirements: {
+            'REQ-001': {
+              tasks: ['T1'],
+              tests: ['tests/t1.test.js'],
+              evidence: ['evidence/t1.log'],
+              behaviors: {
+                'REQ-001-B01': {
+                  tasks: ['T1'],
+                  tests: ['tests/t1.test.js'],
+                  evidence: ['evidence/t1.log'],
+                },
+              },
+            },
           },
         },
-      }, null, 2),
+        null,
+        2
+      ),
       'utf8'
     );
 
@@ -369,9 +568,17 @@ describe('P1: medium/high frozen packet gate and single-source concise/full prom
   });
 
   it('keeps concise/full implementer prompts in sync with canonical contract and checks acceptance-tester prompt', () => {
-    const contract = readImplementerPromptContract(join(REPO_ROOT, 'config/implementer-prompt.schema.json'));
-    const concisePath = join(REPO_ROOT, 'skills/loom-subagent-driven-development/implementer-prompt.concise.md');
-    const acceptancePath = join(REPO_ROOT, 'skills/loom-subagent-driven-development/acceptance-tester-prompt.md');
+    const contract = readImplementerPromptContract(
+      join(REPO_ROOT, 'config/implementer-prompt.schema.json')
+    );
+    const concisePath = join(
+      REPO_ROOT,
+      'skills/loom-subagent-driven-development/implementer-prompt.concise.md'
+    );
+    const acceptancePath = join(
+      REPO_ROOT,
+      'skills/loom-subagent-driven-development/acceptance-tester-prompt.md'
+    );
     expect(existsSync(concisePath)).toBe(true);
     expect(existsSync(acceptancePath)).toBe(true);
 
@@ -398,6 +605,6 @@ describe('P1: medium/high frozen packet gate and single-source concise/full prom
     );
     const drifted = checkGuidance(dir);
     expect(drifted.ok).toBe(false);
-    expect(drifted.errors.some(e => e.includes('implementer-prompt.concise.md'))).toBe(true);
+    expect(drifted.errors.some((e) => e.includes('implementer-prompt.concise.md'))).toBe(true);
   });
 });

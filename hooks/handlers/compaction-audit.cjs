@@ -140,6 +140,44 @@ function buildRecord(event, payload = {}, hook = {}) {
   };
 }
 
+function capturePreCompactCorrections(projectRoot, event, payload = {}) {
+  if (event !== 'PreCompact') return 0;
+  const raw = payload.corrections ?? payload.compaction?.corrections;
+  const items = Array.isArray(raw) ? raw : (typeof raw === 'string' && raw.trim() ? [raw.trim()] : []);
+  if (!items.length) return 0;
+  const storePath = join(projectRoot, '.loom', 'memory', 'store.json');
+  if (!existsSync(storePath)) return 0;
+  try {
+    const data = JSON.parse(readFileSync(storePath, 'utf-8'));
+    data.entries ||= [];
+    let added = 0;
+    for (const item of items) {
+      const text = typeof item === 'string' ? item.trim() : String(item?.reason || item?.content || '').trim();
+      if (!text) continue;
+      const key = text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'pre-compact';
+      data.entries.push({
+        id: `pc${Date.now().toString(36).slice(-6)}${added}`,
+        type: '踩坑',
+        content: text,
+        author: 'compaction-audit',
+        tags: ['correction', 'pre-compact', `root_cause:${key}`],
+        context: typeof item === 'object' && item?.why ? `Why: ${item.why}` : 'Captured before context compaction',
+        source: 'pre-compact',
+        scope: 'project',
+        stage: 'hook:PreCompact',
+        files: [],
+        links: getSpecDir(payload) ? { spec: getSpecDir(payload) } : {},
+        created_at: now(),
+      });
+      added += 1;
+    }
+    if (added > 0) writeFileSync(storePath, `${JSON.stringify(data, null, 2)}\n`, 'utf-8');
+    return added;
+  } catch {
+    return 0;
+  }
+}
+
 function run({ event, payload = {}, hook = {} } = {}) {
   if (!HANDLED_EVENTS.has(event)) {
     return { status: 'skipped', message: `compaction-audit only handles PreCompact/PostCompact, got ${event}` };
@@ -157,6 +195,7 @@ function run({ event, payload = {}, hook = {} } = {}) {
     record.violations = [err.message];
   }
 
+  const capturedCorrections = capturePreCompactCorrections(projectRoot, event, payload);
   const historyPath = writeComplianceRecord(projectRoot, record);
   const failed = record.passed === false;
 
@@ -165,6 +204,7 @@ function run({ event, payload = {}, hook = {} } = {}) {
     message: failed ? 'Compaction audit recorded with warnings' : 'Compaction lifecycle recorded in compliance history',
     historyPath,
     handoffPath,
+    capturedCorrections,
     record,
   };
 }

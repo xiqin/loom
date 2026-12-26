@@ -9,6 +9,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": { "type": "integer", "enum": [1, 2] },
+    "outcome": { "$ref": "#/definitions/outcome" },
     "sources": { "type": "array", "items": { "$ref": "#/definitions/source" } },
     "requirements": {
       "oneOf": [
@@ -25,44 +26,77 @@
       ]
     }
   },
-  "allOf": [{
-    "if": { "properties": { "schema_version": { "const": 2 } }, "required": ["schema_version"] },
-    "then": {
-      "required": ["sources"],
-      "properties": {
-        "sources": { "type": "array" },
-        "requirements": {
-          "oneOf": [
-            { "type": "array", "items": { "$ref": "#/definitions/withIntent" } },
-            { "type": "object", "additionalProperties": { "$ref": "#/definitions/withIntent" } }
-          ]
+  "allOf": [
+    {
+      "if": { "properties": { "schema_version": { "const": 2 } }, "required": ["schema_version"] },
+      "then": {
+        "required": ["sources"],
+        "properties": {
+          "sources": { "type": "array" },
+          "requirements": {
+            "oneOf": [
+              { "type": "array", "items": { "$ref": "#/definitions/withIntent" } },
+              { "type": "object", "additionalProperties": { "$ref": "#/definitions/withIntent" } }
+            ]
+          }
         }
-      }
-    },
-    "else": {
-      "properties": {
-        "sources": false,
-        "requirements": {
-          "oneOf": [
-            { "type": "array", "items": { "type": "object", "properties": { "intent": false } } },
-            { "type": "object", "additionalProperties": { "type": "object", "properties": { "intent": false } } }
-          ]
+      },
+      "else": {
+        "properties": {
+          "sources": false,
+          "requirements": {
+            "oneOf": [
+              { "type": "array", "items": { "type": "object", "properties": { "intent": false } } },
+              {
+                "type": "object",
+                "additionalProperties": { "type": "object", "properties": { "intent": false } }
+              }
+            ]
+          }
         }
       }
     }
-  }],
+  ],
   "definitions": {
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["business_goal"],
+      "description": "顶层业务结果契约：先定义期望达成的业务目标、反馈信号与不可触碰红线，再展开需求与实现步骤。",
+      "properties": {
+        "business_goal": { "$ref": "#/definitions/text" },
+        "success_metrics": { "$ref": "#/definitions/texts" },
+        "feedback_signals": { "$ref": "#/definitions/texts" },
+        "experience_expectation": { "$ref": "#/definitions/text" },
+        "redlines": { "$ref": "#/definitions/texts" }
+      }
+    },
     "withIntent": {
-      "type": "object", "required": ["intent"],
+      "type": "object",
+      "required": ["intent"],
       "properties": { "intent": { "$ref": "#/definitions/intent" } }
     },
     "source": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["id", "version", "kind", "artifact", "sha256"],
       "properties": {
         "id": { "type": "string", "pattern": "^SRC-\\d{3,}$" },
         "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-        "kind": { "type": "string", "enum": ["user-request", "document", "issue", "repository"] },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user-request",
+            "document",
+            "issue",
+            "repository",
+            "github-issue",
+            "pr-review",
+            "sentry-error",
+            "ci-log",
+            "ticket"
+          ]
+        },
         "artifact": { "type": "string", "minLength": 1 },
         "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "locator": { "type": "string", "minLength": 1 }
@@ -71,7 +105,9 @@
     "text": { "type": "string", "pattern": "\\S" },
     "texts": { "type": "array", "items": { "$ref": "#/definitions/text" }, "uniqueItems": true },
     "sourceRef": {
-      "type": "object", "additionalProperties": false, "required": ["id", "version", "quote"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "quote"],
       "properties": {
         "id": { "type": "string", "pattern": "^SRC-\\d{3,}$" },
         "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
@@ -79,7 +115,9 @@
       }
     },
     "decision": {
-      "type": "object", "additionalProperties": false, "required": ["status"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
       "properties": {
         "status": { "type": "string", "enum": ["proposed", "approved", "rejected"] },
         "actor": { "$ref": "#/definitions/text" },
@@ -87,7 +125,9 @@
       }
     },
     "example": {
-      "type": "object", "additionalProperties": false, "required": ["kind", "given", "when", "then"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "given", "when", "then"],
       "properties": {
         "kind": { "type": "string", "enum": ["positive", "negative", "boundary"] },
         "given": { "$ref": "#/definitions/text" },
@@ -96,7 +136,8 @@
       }
     },
     "assumption": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["id", "description", "critical", "status"],
       "properties": {
         "id": { "type": "string", "pattern": "^ASM-\\d{3,}$" },
@@ -108,7 +149,8 @@
       }
     },
     "question": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["id", "description", "critical", "status"],
       "properties": {
         "id": { "type": "string", "pattern": "^Q-\\d{3,}$" },
@@ -120,11 +162,25 @@
       }
     },
     "intent": {
-      "type": "object", "additionalProperties": false,
-      "required": ["origin", "source_refs", "decision", "examples", "non_goals", "invariants", "assumptions", "questions"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "source_refs",
+        "decision",
+        "examples",
+        "non_goals",
+        "invariants",
+        "assumptions",
+        "questions"
+      ],
       "properties": {
         "origin": { "type": "string", "enum": ["explicit", "inferred"] },
-        "source_refs": { "type": "array", "items": { "$ref": "#/definitions/sourceRef" }, "uniqueItems": true },
+        "source_refs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/sourceRef" },
+          "uniqueItems": true
+        },
         "rationale": { "$ref": "#/definitions/text" },
         "decision": { "$ref": "#/definitions/decision" },
         "examples": { "type": "array", "items": { "$ref": "#/definitions/example" } },
@@ -141,11 +197,40 @@
       "properties": {
         "id": { "type": "string", "pattern": "^REQ-\\d{3,}$" },
         "intent": { "$ref": "#/definitions/intent" },
-        "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "failing",
+            "in_progress",
+            "candidate_implemented",
+            "passing",
+            "blocked",
+            "superseded"
+          ]
+        },
         "types": { "type": "array", "items": { "type": "string" } },
         "required_categories": {
           "type": "array",
-          "items": { "type": "string", "enum": ["happy-path", "boundary", "invalid-input", "authorization", "state-transition", "idempotency", "concurrency", "atomicity", "external-failure", "compatibility", "security", "performance", "observability", "recovery", "forbidden-behavior"] }
+          "items": {
+            "type": "string",
+            "enum": [
+              "happy-path",
+              "boundary",
+              "invalid-input",
+              "authorization",
+              "state-transition",
+              "idempotency",
+              "concurrency",
+              "atomicity",
+              "external-failure",
+              "compatibility",
+              "security",
+              "performance",
+              "observability",
+              "recovery",
+              "forbidden-behavior"
+            ]
+          }
         },
         "acceptance": { "type": "array", "items": { "type": "string" }, "minItems": 0 },
         "behaviors": { "type": "array", "items": { "$ref": "#/definitions/behavior" } }
@@ -157,11 +242,40 @@
       "additionalProperties": false,
       "properties": {
         "intent": { "$ref": "#/definitions/intent" },
-        "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "failing",
+            "in_progress",
+            "candidate_implemented",
+            "passing",
+            "blocked",
+            "superseded"
+          ]
+        },
         "types": { "type": "array", "items": { "type": "string" } },
         "required_categories": {
           "type": "array",
-          "items": { "type": "string", "enum": ["happy-path", "boundary", "invalid-input", "authorization", "state-transition", "idempotency", "concurrency", "atomicity", "external-failure", "compatibility", "security", "performance", "observability", "recovery", "forbidden-behavior"] }
+          "items": {
+            "type": "string",
+            "enum": [
+              "happy-path",
+              "boundary",
+              "invalid-input",
+              "authorization",
+              "state-transition",
+              "idempotency",
+              "concurrency",
+              "atomicity",
+              "external-failure",
+              "compatibility",
+              "security",
+              "performance",
+              "observability",
+              "recovery",
+              "forbidden-behavior"
+            ]
+          }
         },
         "acceptance": { "type": "array", "items": { "type": "string" }, "minItems": 0 },
         "behaviors": { "type": "array", "items": { "$ref": "#/definitions/behavior" } }
@@ -173,12 +287,44 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^REQ-\\d{3,}-B\\d{2,}$" },
-        "category": { "type": "string", "enum": ["happy-path", "boundary", "invalid-input", "authorization", "state-transition", "idempotency", "concurrency", "atomicity", "external-failure", "compatibility", "security", "performance", "observability", "recovery", "forbidden-behavior"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "happy-path",
+            "boundary",
+            "invalid-input",
+            "authorization",
+            "state-transition",
+            "idempotency",
+            "concurrency",
+            "atomicity",
+            "external-failure",
+            "compatibility",
+            "security",
+            "performance",
+            "observability",
+            "recovery",
+            "forbidden-behavior"
+          ]
+        },
         "description": { "type": "string", "minLength": 1 },
-        "status": { "type": "string", "enum": ["failing", "in_progress", "candidate_implemented", "passing", "blocked", "superseded"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "failing",
+            "in_progress",
+            "candidate_implemented",
+            "passing",
+            "blocked",
+            "superseded"
+          ]
+        },
         "acceptance": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         "test_plan": { "$ref": "#/definitions/testPlan" },
-        "applicability": { "type": "string", "enum": ["applicable", "not-applicable", "requires-clarification"] }
+        "applicability": {
+          "type": "string",
+          "enum": ["applicable", "not-applicable", "requires-clarification"]
+        }
       }
     },
     "testPlan": {
@@ -189,7 +335,11 @@
         "strategy": { "type": "string", "minLength": 1 },
         "inputs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         "expected": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "regression_expected": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "regression_expected": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\S" },
+          "minItems": 1
+        },
         "coverage_target": { "type": "string" }
       }
     }

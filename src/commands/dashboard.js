@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { EvidenceStore } from '../core/evidence-store.js';
 import { MemoryStore } from '../core/memory-store.js';
+import { findPromotionCandidates } from '../core/memory-promotion.js';
+import { buildCognitiveReviewBrief } from '../core/cognitive-review.js';
 
 export default async function dashboardCommand(options = {}) {
   const cwd = options.cwd || process.cwd();
@@ -17,7 +19,12 @@ export default async function dashboardCommand(options = {}) {
   const trends = aggregateTrends(data);
   const evidence = data.flatMap(repo => repo.evidence).sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp))).slice(0, limit);
   const memory = data.flatMap(repo => repo.memory).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, limit);
-  const payload = buildDashboardPayload({ summary, trends, evidence, memory, specDir: options.specDir, repositories: data, refreshSeconds });
+  const promotionCandidates = data.flatMap(repo => repo.promotionCandidates || []).slice(0, limit);
+  const cognitiveBrief = loadOptionalCognitiveBrief(cwd, options.specDir);
+  const payload = buildDashboardPayload({
+    summary, trends, evidence, memory, specDir: options.specDir, repositories: data,
+    refreshSeconds, promotionCandidates, cognitiveBrief,
+  });
   const dataPath = options.web ? resolveDashboardDataPath(cwd, outPath, options.dataOut) : null;
   const html = renderDashboard({ ...payload, dataFile: dataPath ? basename(dataPath) : null });
 
@@ -37,7 +44,20 @@ function resolveDashboardDataPath(cwd, outPath, dataOut) {
   return resolve(dirname(outPath), 'team-dashboard.json');
 }
 
-function buildDashboardPayload({ summary, trends, evidence, memory, specDir, repositories, refreshSeconds }) {
+function loadOptionalCognitiveBrief(cwd, specDir) {
+  if (!specDir) return null;
+  const specAbs = isAbsolute(specDir) ? specDir : resolve(cwd, specDir);
+  if (!existsSync(specAbs)) return null;
+  try {
+    return buildCognitiveReviewBrief({ projectRoot: cwd, specDir: specAbs, baseRef: 'HEAD', headRef: 'WORKTREE' });
+  } catch {
+    return null;
+  }
+}
+
+function buildDashboardPayload({
+  summary, trends, evidence, memory, specDir, repositories, refreshSeconds, promotionCandidates, cognitiveBrief,
+}) {
   return {
     schema: 'loom.dashboard.v1',
     generatedAt: new Date().toISOString(),
@@ -47,6 +67,8 @@ function buildDashboardPayload({ summary, trends, evidence, memory, specDir, rep
     trends,
     evidence,
     memory,
+    promotionCandidates: promotionCandidates || [],
+    cognitiveBrief: cognitiveBrief || null,
     repositories: repositories.map(repo => ({
       name: repo.name,
       root: repo.root,
@@ -59,6 +81,11 @@ function buildDashboardPayload({ summary, trends, evidence, memory, specDir, rep
 function loadRepositoryDashboardData(repo, filters, specDir) {
   const evidenceStore = new EvidenceStore(repo.root);
   const memoryStore = new MemoryStore(resolve(repo.root, '.loom'));
+  let promotionCandidates = [];
+  try {
+    promotionCandidates = findPromotionCandidates(repo.root, { minOccurrences: 2 })
+      .map(item => ({ ...item, repository: repo.name }));
+  } catch { /* Ignore malformed optional store. */ }
   return {
     ...repo,
     summary: evidenceStore.summary({ specDir, limit: 0 }),
@@ -66,10 +93,13 @@ function loadRepositoryDashboardData(repo, filters, specDir) {
     allEvidence: evidenceStore.list({ specDir, limit: 0 }),
     evidence: evidenceStore.list(filters).map(item => ({ ...item, repository: repo.name })),
     memory: memoryStore.list({ specDir, limit: filters.limit }).map(item => ({ ...item, repository: repo.name })),
+    promotionCandidates,
   };
 }
 
-function renderDashboard({ summary, trends, evidence, memory, specDir, repositories, dataFile, refreshSeconds }) {
+function renderDashboard({
+  summary, trends, evidence, memory, specDir, repositories, dataFile, refreshSeconds, promotionCandidates, cognitiveBrief,
+}) {
   const bodyAttrs = dataFile ? ` data-dashboard-json="${html(dataFile)}" data-refresh-seconds="${html(refreshSeconds)}"` : '';
   return `<!doctype html>
 <html lang="en">
@@ -129,6 +159,8 @@ function renderDashboard({ summary, trends, evidence, memory, specDir, repositor
     </section>
 
     ${renderRepositoryTable(repositories)}
+    ${renderCognitivePanel(cognitiveBrief)}
+    ${renderPromotionPanel(promotionCandidates)}
 
     <section class="panel" style="margin-top:1rem">
       <h2>Trend Snapshot</h2>
@@ -168,6 +200,34 @@ function renderRepositoryTable(repositories) {
   return `<section class="panel" style="margin-top:1rem">
       <h2>Repositories</h2>
       <table><thead><tr><th>Repository</th><th>Evidence</th><th>PASS</th><th>WARN</th><th>FAIL</th><th>Fail rate</th></tr></thead><tbody>${repositories.map(repo => `<tr><td>${html(repo.name)}</td><td>${repo.summary.total}</td><td>${repo.summary.verdicts.PASS}</td><td>${repo.summary.verdicts.WARN}</td><td>${repo.summary.verdicts.FAIL}</td><td>${percent(repo.trends.rates.fail)}</td></tr>`).join('')}</tbody></table>
+    </section>`;
+}
+
+function renderCognitivePanel(brief) {
+  if (!brief) return '';
+  const assumptions = brief.assumptions?.length
+    ? `<ul>${brief.assumptions.slice(0, 6).map(a => `<li><strong>${html(a.type_label || a.status)}</strong>（${html(a.source)}）：${html(a.text)}</li>`).join('')}</ul>`
+    : '<p class="empty">暂无记录的额外默认假设或计划外文件微调。</p>';
+  const unverified = brief.unverified?.length
+    ? `<ul>${brief.unverified.slice(0, 6).map(u => `<li>${html(u)}</li>`).join('')}</ul>`
+    : '<p class="empty">暂无显式声明的未测盲区。</p>';
+  const checks = brief.comprehension_checks?.length
+    ? `<ul>${brief.comprehension_checks.map(q => `<li><strong>${html(q.id)}（${html(q.focus || '核心核对')}）</strong>：${html(q.question)}${q.answer_hint ? `<details style="margin-top:4px"><summary style="cursor:pointer;color:#2563eb">点击核对代码真实逻辑</summary><div class="scope" style="margin-top:4px">${html(q.answer_hint)}</div></details>` : ''}</li>`).join('')}</ul>`
+    : '';
+  return `<section class="panel" style="margin-top:1rem">
+      <h2>交付验收摘要（反认知投降）</h2>
+      <div class="scope">图分析后端：${html(brief.graph_backend || 'static-scan')} · 本次改动文件数：${brief.changed_files?.length || 0}</div>
+      <h3>AI 替你做的默认假设与边界微调</h3>${assumptions}
+      <h3>尚未测试的盲区</h3>${unverified}
+      ${checks ? `<h3>拍板前 30 秒理解度自检</h3>${checks}` : ''}
+    </section>`;
+}
+
+function renderPromotionPanel(candidates) {
+  if (!candidates || candidates.length === 0) return '';
+  return `<section class="panel" style="margin-top:1rem">
+      <h2>重复踩坑晋升提醒（同类问题出现 &gt;= 2 次）</h2>
+      <table><thead><tr><th>问题归因标识</th><th>累计次数</th><th>典型表现</th><th>一键晋升硬规则命令</th></tr></thead><tbody>${candidates.map(c => `<tr><td>${html(c.root_cause_key)}</td><td>${c.count}</td><td>${html(c.sample || '')}</td><td><code>loom memory promote --root-cause ${html(c.root_cause_key)} --target hook</code></td></tr>`).join('')}</tbody></table>
     </section>`;
 }
 

@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { PipelineEngine } from './pipeline-engine.js';
+import { inspectContinuationStatus } from './continuation-controller.js';
 import { resolvePipelineDir } from './spec-dir.js';
-import { findReadyTaskIds } from './task-start.js';
 
 export const CONTINUATION_TOOL = 'loom_manage_continuation';
 
@@ -13,54 +12,19 @@ function eventTimeMs(event) {
   return raw < 1e12 ? raw * 1000 : raw;
 }
 
-// 仅检查已显式绑定的任务；普通停止检查绝不推进状态或代替人工审批。
+// 仅检查已显式绑定的任务；复用宿主无关 continuation-controller 只读核心，绝不推进状态或代替人工审批。
 function inspect(record) {
-  const engine = new PipelineEngine(
-    record.projectRoot,
-    resolvePipelineDir(record.projectRoot, record.specDir)
-  );
-  const state = engine.store.read();
-  if (!state) return { stop: '流水线未初始化' };
-  if (
-    state.metadata?.completed === true &&
-    state.metadata.completed_stage === state.current_stage
-  ) {
-    return { stop: '流水线已完成' };
-  }
-  if (state.current_stage === 'failed') return { stop: '流水线失败' };
-  if (state.failure_reason) {
-    // recover 保留 failure_reason；只认可最近一次失败之后的正式恢复记录。
-    const isRecovery = (entry) =>
-      entry?.stage === 'failed' && entry.status === 'passed' && entry.recovery_from === 'failed';
-    const lastFailureEvent = (state.stage_history || []).findLast(
-      (entry) => entry?.status === 'failed' || isRecovery(entry)
-    );
-    if (!isRecovery(lastFailureEvent)) return { stop: '流水线失败' };
-  }
-  if (!engine.getSteps().some((step) => step.id === state.current_stage))
-    return { stop: '未知阶段' };
-  if (engine.isGate()) return { stop: '等待人工审批' };
-  const handoff = engine.store.readHandoff(state.current_stage);
-  if (handoff?.status === 'blocked' || handoff?.blocker) return { stop: '阶段存在真实阻塞' };
-  const tasks = engine.store.readAllTasks();
-  const blockedTaskIds = tasks
-    .filter((task) => task.status !== 'done' && (task.status === 'blocked' || task.blocker))
-    .map((task) => task.task_id);
-  let readyTaskIds = [];
-  if (blockedTaskIds.length > 0) {
-    if (state.current_stage !== 'executing') return { stop: '任务存在真实阻塞' };
-    try {
-      readyTaskIds = findReadyTaskIds(engine.specDir, blockedTaskIds);
-    } catch (error) {
-      return { stop: `无法核实剩余任务的就绪状态：${error.message}` };
-    }
-    if (readyTaskIds.length === 0) return { stop: '任务存在真实阻塞且没有其他可启动任务' };
-  }
+  const status = inspectContinuationStatus({
+    projectRoot: record.projectRoot,
+    specDir: record.specDir,
+    includeProgress: true,
+  });
+  if (!status.can_continue) return { stop: status.stop_reason };
   return {
-    stage: state.current_stage,
-    readyTaskIds,
-    blockedTaskIds,
-    progress: { stageHistory: state.stage_history, tasks, handoff },
+    stage: status.stage,
+    readyTaskIds: status.ready_task_ids,
+    blockedTaskIds: status.blocked_task_ids,
+    progress: status.progress,
   };
 }
 

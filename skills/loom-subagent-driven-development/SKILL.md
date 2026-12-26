@@ -73,9 +73,10 @@ user-invocable: true
 1. **派发前档位检查**：
    - 模型身份已知（`source: "host"` 或 `"declared"`）且其档位 `allowed_complexity` 不包含当前 task 复杂度 → **阻断派发**，提示用户升级模型或按互斥 `owns` 拆分任务（不可制造重叠 `owns`）。
    - 模型身份未知（宿主未提供且未显式声明，`source: "unknown"`）→ **放行并使用 agent 当前模型**，按 `model_policy.unmapped` 档位套用 `prompt_variant` 与重试阈值，并在 handoff/task-state 中记录 `source: "unknown", model: null`，禁止猜测或自报模型名。
-2. **指令变体选择**：按当前档位的 `prompt_variant` 读取 `implementer-prompt.concise.md` 或 `implementer-prompt.md`。
+2. **指令变体与推理强度**：按当前档位的 `prompt_variant` 读取 `implementer-prompt.concise.md` 或 `implementer-prompt.md`；若配置了 `reasoning_effort`（优先级 `dispatch.<complexity>.reasoning_effort` > `profiles.<tier>.reasoning_effort`）且宿主支持按子任务传入推理强度，则一并透传。
 3. **失败升级梯度**：同一 task 连续被 `acceptance-tester` 或 `reviewer` 判 FAIL 的次数达到当前档位 `escalate_after_failures` 时，若存在更高档位（`light → standard → strong`），**升级到更高档位模型重做该 task**，而不是继续在弱模型上重试到熔断；若宿主无法切换模型或已处于最高档位，暂停并提示用户或进入下方熔断处理。
 4. **异构审查**：当 `model_policy.review.require_different_model` 包含当前 task 复杂度时，`reviewer` 模型须不同于 `implementer`（已知同模型则阻断，不降级为自审 PASS；身份未知时放行并显式标注 `model_independence: "unverified"`）。
+5. **强模型弹性 `owns`（`elastic_owns`）**：`strong` 档位默认开启 `elastic_owns: true`（`light` / `standard` 默认 `false`，可在 `model_policy.profiles.<tier>.elastic_owns` 显式覆盖）。启用后，允许在隔离 worktree 内进行合理的跨文件微调而无需因 `owns` 越界停机重批；但仍严格阻断 `.loom/policy.json` 敏感路径、`.env*`、`.loom/workflow.yaml` 及当前 spec 的冻结契约文件，所有越界文件均自动记录到 `elastic_expanded` 审计清单并在尾部审查中显式披露。
 
 ## 中高复杂度任务冻结与独立验收
 

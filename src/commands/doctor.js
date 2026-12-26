@@ -9,6 +9,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import yaml from 'js-yaml';
 import { getUserAdapter, USER_TOOL_IDS } from '../core/installer.js';
 import { validateModelPolicy } from '../core/model-policy.js';
+import { diagnoseAppHarness } from '../core/harness-diagnostics.js';
+import { findPromotionCandidates } from '../core/memory-promotion.js';
 import { getAdapterContract } from '../generated/tooling.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -151,118 +153,11 @@ function doctorPlanWriteError(error, published) {
 }
 
 function buildDoctorFixPlan(report) {
-  const actions = [];
-
-  for (const tool of report.tools) {
-    if (!tool.supported) continue;
-    if (!tool.installed) {
-      actions.push({
-        id: `install-${tool.id}`,
-        title: `Install loom integration for ${tool.id}`,
-        category: 'tool-installation',
-        status: 'suggested',
-        risk: 'medium',
-        command: `loom install --tool ${tool.id}`,
-        reason: 'No loom-managed skills or commands were detected for this tool.',
-      });
-    }
-    if (tool.contract && !tool.contract.capabilitiesMatch) {
-      actions.push({
-        id: `review-${tool.id}-contract`,
-        title: `Review adapter contract drift for ${tool.id}`,
-        category: 'adapter-contract',
-        status: 'manual-review',
-        risk: 'medium',
-        command: `loom doctor --tool ${tool.id} --json`,
-        reason: tool.contract.mismatches.join('; '),
-      });
-    }
-  }
-
-  const project = report.project;
-  if (project.exists) {
-    const health = project.health || {};
-    if (health.constitution?.status === 'missing') {
-      actions.push({
-        id: 'create-constitution',
-        title: 'Create project constitution',
-        category: 'project-health',
-        status: 'suggested',
-        risk: 'medium',
-        command: 'loom init-project',
-        target: health.constitution.path,
-        reason: 'Project constitution is missing.',
-      });
-    } else if (health.constitution?.status === 'warning') {
-      actions.push({
-        id: 'render-constitution',
-        title: 'Resolve unrendered constitution placeholders',
-        category: 'project-health',
-        status: 'manual-review',
-        risk: 'low',
-        target: health.constitution.path,
-        reason: `Unrendered placeholders: ${health.constitution.placeholders.join(', ')}`,
-      });
-    }
-    if (health.workflow?.status === 'missing') {
-      actions.push({
-        id: 'create-workflow',
-        title: 'Create loom workflow file',
-        category: 'project-health',
-        status: 'suggested',
-        risk: 'medium',
-        command: 'loom init-project',
-        target: health.workflow.path,
-        reason: 'Project workflow.yaml is missing.',
-      });
-    }
-    if (health.memory?.status === 'missing') {
-      actions.push({
-        id: 'create-memory',
-        title: 'Create loom memory file',
-        category: 'project-health',
-        status: 'suggested',
-        risk: 'medium',
-        command: 'loom init-project',
-        target: health.memory.path,
-        reason: 'Project MEMORY.md is missing.',
-      });
-    }
-    actions.push(...buildProjectFileReviewActions(health));
-    if (health.subagentContext?.status === 'warning') {
-      actions.push({
-        id: 'refresh-subagent-context',
-        title: 'Refresh stale subagent context',
-        category: 'project-health',
-        status: 'suggested',
-        risk: 'low',
-        command: 'loom init-project --force',
-        reason: 'subagent-context.md is stale relative to constitution.md.',
-      });
-    }
-    if (health.modelPolicy?.status === 'error') {
-      actions.push({
-        id: 'fix-model-policy',
-        title: 'Fix invalid model_policy in workflow.yaml',
-        category: 'project-health',
-        status: 'manual-review',
-        risk: 'low',
-        target: health.modelPolicy.path,
-        reason: health.modelPolicy.errors.join('; '),
-      });
-    }
-    if (health.index?.status === 'skipped') {
-      actions.push({
-        id: 'configure-codegraph',
-        title: 'Configure codegraph index when needed',
-        category: 'index',
-        status: 'optional',
-        risk: 'low',
-        command: 'codegraph init',
-        reason: 'No .codegraph/ directory was found; indexing is optional and user-controlled.',
-      });
-    }
-  }
+  const actions = [
+    ...buildToolFixActions(report.tools),
+    ...buildProjectFixActions(report.project),
+    ...buildHarnessFixActions(report.harness),
+  ];
 
   return {
     schema: 'loom.doctor-fix-plan.v1',
@@ -289,6 +184,160 @@ function buildDoctorFixPlan(report) {
     },
     actions,
   };
+}
+
+function buildToolFixActions(tools) {
+  const actions = [];
+  for (const tool of tools) {
+    if (!tool.supported) continue;
+    if (!tool.installed) {
+      actions.push({
+        id: `install-${tool.id}`,
+        title: `Install loom integration for ${tool.id}`,
+        category: 'tool-installation',
+        status: 'suggested',
+        risk: 'medium',
+        command: `loom install --tool ${tool.id}`,
+        reason: 'No loom-managed skills or commands were detected for this tool.',
+      });
+    }
+    if (tool.contract && !tool.contract.capabilitiesMatch) {
+      actions.push({
+        id: `review-${tool.id}-contract`,
+        title: `Review adapter contract drift for ${tool.id}`,
+        category: 'adapter-contract',
+        status: 'manual-review',
+        risk: 'medium',
+        command: `loom doctor --tool ${tool.id} --json`,
+        reason: tool.contract.mismatches.join('; '),
+      });
+    }
+  }
+  return actions;
+}
+
+function buildProjectFixActions(project) {
+  if (!project.exists) return [];
+  const actions = [];
+  const health = project.health || {};
+  if (health.constitution?.status === 'missing') {
+    actions.push({
+      id: 'create-constitution',
+      title: 'Create project constitution',
+      category: 'project-health',
+      status: 'suggested',
+      risk: 'medium',
+      command: 'loom init-project',
+      target: health.constitution.path,
+      reason: 'Project constitution is missing.',
+    });
+  } else if (health.constitution?.status === 'warning') {
+    actions.push({
+      id: 'render-constitution',
+      title: 'Resolve unrendered constitution placeholders',
+      category: 'project-health',
+      status: 'manual-review',
+      risk: 'low',
+      target: health.constitution.path,
+      reason: `Unrendered placeholders: ${health.constitution.placeholders.join(', ')}`,
+    });
+  }
+  if (health.workflow?.status === 'missing') {
+    actions.push({
+      id: 'create-workflow',
+      title: 'Create loom workflow file',
+      category: 'project-health',
+      status: 'suggested',
+      risk: 'medium',
+      command: 'loom init-project',
+      target: health.workflow.path,
+      reason: 'Project workflow.yaml is missing.',
+    });
+  }
+  if (health.memory?.status === 'missing') {
+    actions.push({
+      id: 'create-memory',
+      title: 'Create loom memory file',
+      category: 'project-health',
+      status: 'suggested',
+      risk: 'medium',
+      command: 'loom init-project',
+      target: health.memory.path,
+      reason: 'Project MEMORY.md is missing.',
+    });
+  }
+  actions.push(...buildProjectFileReviewActions(health));
+  if (health.subagentContext?.status === 'warning') {
+    actions.push({
+      id: 'refresh-subagent-context',
+      title: 'Refresh stale subagent context',
+      category: 'project-health',
+      status: 'suggested',
+      risk: 'low',
+      command: 'loom init-project --force',
+      reason: 'subagent-context.md is stale relative to constitution.md.',
+    });
+  }
+  if (health.modelPolicy?.status === 'error') {
+    actions.push({
+      id: 'fix-model-policy',
+      title: 'Fix invalid model_policy in workflow.yaml',
+      category: 'project-health',
+      status: 'manual-review',
+      risk: 'low',
+      target: health.modelPolicy.path,
+      reason: health.modelPolicy.errors.join('; '),
+    });
+  }
+  if (health.index?.status === 'skipped') {
+    actions.push({
+      id: 'configure-codegraph',
+      title: 'Configure codegraph index when needed',
+      category: 'index',
+      status: 'optional',
+      risk: 'low',
+      command: 'codegraph init',
+      reason: 'No .codegraph/ directory was found; indexing is optional and user-controlled.',
+    });
+  }
+  for (const name of ['product', 'design', 'security']) {
+    if (health.principles?.[name]?.status === 'missing') {
+      actions.push({
+        id: `create-rule-${name}`,
+        title: `Create .loom/rules/${name}.md principle document`,
+        category: 'project-health',
+        status: 'suggested',
+        risk: 'low',
+        command: 'loom init-project',
+        target: health.principles[name].path,
+        reason: `Project principle document .loom/rules/${name}.md is missing.`,
+      });
+    }
+  }
+  if (health.externalSources?.status === 'warning') {
+    actions.push({
+      id: 'review-external-sources',
+      title: 'Repair missing or tampered external context sources in specs/',
+      category: 'external-sources',
+      status: 'manual-review',
+      risk: 'medium',
+      reason: health.externalSources.broken.join('; '),
+    });
+  }
+  return actions;
+}
+
+function buildHarnessFixActions(harness) {
+  if (!harness || harness.readiness === 'ready') return [];
+  return (harness.recommendations || []).map((rec, idx) => ({
+    id: `harness-rec-${idx + 1}`,
+    title: 'Improve local runtime App Harness readiness',
+    category: 'app-harness',
+    status: 'suggested',
+    risk: 'low',
+    command: 'loom doctor --harness',
+    reason: rec,
+  }));
 }
 
 function buildProjectFileReviewActions(health) {
@@ -330,7 +379,7 @@ function countBy(items, key) {
 
 async function buildDoctorReport(options) {
   const tools = options.tool ? [options.tool] : USER_TOOL_IDS;
-  const cwd = process.cwd();
+  const cwd = options.cwd ? resolve(options.cwd) : process.cwd();
   const diagnosedTools = [];
 
   for (const tool of tools) {
@@ -354,111 +403,127 @@ async function buildDoctorReport(options) {
     version: pkg.version,
     tools: diagnosedTools,
     project: diagnoseProject(cwd),
+    ...(options.harness ? { harness: diagnoseAppHarness(cwd, { configPath: options.harnessConfig || null }) } : {}),
   };
 }
 
 function printDoctorReport(report) {
   console.log(`\n  loom doctor — Diagnosis Report\n`);
+  printToolDiagnosticsList(report.tools);
 
-  // ── 工具安装状态 ──────────────────────────────────────────────────────────
-  let foundAny = false;
-  for (const tool of report.tools) {
-    if (!tool.supported) {
-      console.log(`  ${tool.message}`);
-      continue;
-    }
-
-    if (!tool.installed) continue;
-    foundAny = true;
-
-    console.log(`  [${tool.id}]`);
-    console.log(`    user dir:  ${tool.userDir}`);
-
-    if (tool.id === 'cursor') {
-      if (tool.rules?.exists) {
-        console.log(`    rules:     ${tool.rules.path}`);
-        console.log(`    skills:    ${tool.skills.count} skill(s) as .mdc`);
-        if (tool.commands.count > 0) console.log(`    commands:  ${tool.commands.count} command(s) as .mdc`);
-        console.log(`    session-init: ${tool.rules.hasSessionInit ? '✓ installed' : '✗ missing (run loom update --tool cursor)'}`);
-      }
-    } else {
-      if (tool.skills.path && tool.skills.exists) {
-        console.log(`    skills:    ${tool.skills.path} (${tool.skills.count} skill(s))`);
-      }
-      if (tool.commands.path) {
-        if (tool.commands.exists) {
-          console.log(`    commands:  ${tool.commands.path} (${tool.commands.count} command(s))`);
-        } else {
-          console.log(`    commands:  (none)`);
-        }
-      }
-    }
-
-    if (tool.plugin.registered) {
-      console.log(`    plugin:    registered`);
-    }
-    const caps = tool.capabilities;
-    if (caps) {
-      const capStr = Object.entries(caps)
-        .filter(([, v]) => v)
-        .map(([k]) => k)
-        .join(', ');
-      if (capStr) {
-        console.log(`    capabilities: ${capStr}`);
-      }
-    }
-    printContractDiagnostics(tool.contract);
-    console.log('');
-  }
-
-  if (!foundAny) {
-    console.log('  No loom installation detected. Run "loom install --tool <target>" to install.');
-  }
-
-  // ── 项目健康度检查（当前目录有 .loom/ 时执行）──────────────────────────
   const project = report.project;
   if (!project.exists) {
     console.log('  Project: .loom/ not found in current directory (not a loom project).\n');
+    printHarnessDiagnostics(report.harness);
     printFixPlanSummary(report.fixPlan);
     return;
   }
 
+  printProjectHealth(project);
+  printCompliance(project.compliance);
+  printHarnessDiagnostics(report.harness);
+  printFixPlanSummary(report.fixPlan);
+  console.log('');
+}
+
+function printToolDiagnosticsList(tools) {
+  let foundAny = false;
+  for (const tool of tools) {
+    if (!tool.supported) {
+      console.log(`  ${tool.message}`);
+      continue;
+    }
+    if (!tool.installed) continue;
+    foundAny = true;
+    printSingleToolDiagnostics(tool);
+  }
+  if (!foundAny) {
+    console.log('  No loom installation detected. Run "loom install --tool <target>" to install.');
+  }
+}
+
+function printSingleToolDiagnostics(tool) {
+  console.log(`  [${tool.id}]`);
+  console.log(`    user dir:  ${tool.userDir}`);
+  if (tool.id === 'cursor') {
+    if (tool.rules?.exists) {
+      console.log(`    rules:     ${tool.rules.path}`);
+      console.log(`    skills:    ${tool.skills.count} skill(s) as .mdc`);
+      if (tool.commands.count > 0) console.log(`    commands:  ${tool.commands.count} command(s) as .mdc`);
+      console.log(`    session-init: ${tool.rules.hasSessionInit ? '✓ installed' : '✗ missing (run loom update --tool cursor)'}`);
+    }
+  } else {
+    if (tool.skills.path && tool.skills.exists) {
+      console.log(`    skills:    ${tool.skills.path} (${tool.skills.count} skill(s))`);
+    }
+    if (tool.commands.path) {
+      console.log(tool.commands.exists ? `    commands:  ${tool.commands.path} (${tool.commands.count} command(s))` : `    commands:  (none)`);
+    }
+  }
+  if (tool.plugin.registered) console.log(`    plugin:    registered`);
+  const capStr = Object.entries(tool.capabilities || {}).filter(([, v]) => v).map(([k]) => k).join(', ');
+  if (capStr) console.log(`    capabilities: ${capStr}`);
+  printContractDiagnostics(tool.contract);
+  console.log('');
+}
+
+function printProjectHealth(project) {
   console.log('  [project health]');
   console.log(`    root:  ${project.root}`);
-
   const constitution = project.health.constitution;
-  if (constitution.status === 'warning') {
-    console.log(`    constitution: ⚠  ${constitution.placeholders.length} unrendered placeholder(s): ${constitution.placeholders.join(', ')}`);
-  } else {
-    console.log(`    constitution: ${formatFileStatus(constitution)}`);
-  }
-
+  console.log(
+    constitution.status === 'warning'
+      ? `    constitution: ⚠  ${constitution.placeholders.length} unrendered placeholder(s): ${constitution.placeholders.join(', ')}`
+      : `    constitution: ${formatFileStatus(constitution)}`
+  );
   console.log(`    workflow.yaml: ${formatFileStatus(project.health.workflow)}`);
-
   console.log(`    MEMORY.md:     ${formatFileStatus(project.health.memory)}`);
-
-  if (project.health.index.status === 'ok') {
-    console.log(`    index:         ✓ codegraph backend (.codegraph/) — sync: loom index`);
-  } else {
-    console.log(`    index:         – codegraph not configured; index update skipped`);
-  }
-
+  console.log(
+    project.health.index.status === 'ok'
+      ? `    index:         ✓ codegraph backend (.codegraph/) — sync: loom index`
+      : `    index:         – codegraph not configured; index update skipped`
+  );
   console.log(`    subagent-context: ${formatSubagentContextStatus(project.health.subagentContext)}`);
+  printModelPolicyHealth(project.health.modelPolicy);
+  if (project.health.principles) {
+    const p = project.health.principles;
+    const summary = ['product', 'design', 'security']
+      .map(name => `${name}.md:${p[name]?.status === 'ok' ? '✓' : '–'}`)
+      .join('  ');
+    console.log(`    principles:    ${summary}`);
+  }
+  if (project.health.externalSources?.status === 'ok') {
+    console.log(`    ext_sources:   ✓ ${project.health.externalSources.totalSources} source(s) visible across ${project.health.externalSources.checkedSpecs} spec(s)`);
+  } else if (project.health.externalSources?.status === 'warning') {
+    console.log(`    ext_sources:   ⚠ ${project.health.externalSources.broken.length} missing/corrupt external source(s)`);
+  }
+}
 
-  if (project.health.modelPolicy?.status === 'ok') {
-    const warnSuffix = project.health.modelPolicy.warnings.length
-      ? ` (⚠ ${project.health.modelPolicy.warnings.length} warning(s))`
-      : '';
-    console.log(`    model_policy:  ✓ configured (unmapped=${project.health.modelPolicy.unmapped}, ${project.health.modelPolicy.mappedModels} rule(s))${warnSuffix}`);
-  } else if (project.health.modelPolicy?.status === 'error') {
-    console.log(`    model_policy:  ✗ invalid (${project.health.modelPolicy.errors.join('; ')})`);
+function printModelPolicyHealth(modelPolicy) {
+  if (modelPolicy?.status === 'ok') {
+    const warnSuffix = modelPolicy.warnings.length ? ` (⚠ ${modelPolicy.warnings.length} warning(s))` : '';
+    console.log(`    model_policy:  ✓ configured (unmapped=${modelPolicy.unmapped}, ${modelPolicy.mappedModels} rule(s))${warnSuffix}`);
+  } else if (modelPolicy?.status === 'error') {
+    console.log(`    model_policy:  ✗ invalid (${modelPolicy.errors.join('; ')})`);
   } else {
     console.log(`    model_policy:  – not configured (optional)`);
   }
+}
 
-  printCompliance(project.compliance);
-
-  printFixPlanSummary(report.fixPlan);
+function printHarnessDiagnostics(harness) {
+  if (!harness) return;
+  console.log('  [app harness readiness]');
+  console.log(`    readiness: ${harness.readiness} (${harness.score})`);
+  for (const [key, detail] of Object.entries(harness.checks || {})) {
+    const icon = detail.status === 'ready' ? '✓' : detail.status === 'partial' ? '⚠' : detail.status === 'invalid' ? '✗' : '–';
+    console.log(`    ${key.padEnd(20)} ${icon} ${detail.status}`);
+  }
+  if (harness.recommendations?.length) {
+    console.log('    recommendations:');
+    for (const rec of harness.recommendations) {
+      console.log(`      · ${rec}`);
+    }
+  }
   console.log('');
 }
 
@@ -538,9 +603,94 @@ function diagnoseProject(cwd) {
         : { status: 'skipped', backend: null },
       subagentContext: diagnoseSubagentContext(loomDir),
       modelPolicy: diagnoseModelPolicy(loomDir),
+      principles: {
+        product: diagnoseFile(join(loomDir, 'rules', 'product.md')),
+        design: diagnoseFile(join(loomDir, 'rules', 'design.md')),
+        security: diagnoseFile(join(loomDir, 'rules', 'security.md')),
+      },
+      externalSources: diagnoseExternalSources(cwd),
+      memoryPromotion: diagnoseMemoryPromotion(cwd),
     },
     compliance: new ComplianceTracker(cwd).aggregate(),
   };
+}
+
+function inspectSpecExternalSources(specPath, label, broken) {
+  let count = 0;
+  const reqPath = join(specPath, 'requirements.json');
+  if (existsSync(reqPath)) {
+    try {
+      const ledger = JSON.parse(readFileSync(reqPath, 'utf-8'));
+      for (const src of ledger.sources || []) {
+        count += 1;
+        const abs = join(specPath, src.artifact || '');
+        if (!src.artifact || !existsSync(abs)) {
+          broken.push(`${label}: missing source artifact ${src.artifact || src.id}`);
+          continue;
+        }
+        const digest = createHash('sha256').update(readFileSync(abs)).digest('hex');
+        if (src.sha256 && digest !== src.sha256) {
+          broken.push(`${label}: SHA-256 mismatch for ${src.artifact}`);
+        }
+      }
+    } catch (err) {
+      broken.push(`${label}: unreadable requirements.json (${err.message})`);
+    }
+  }
+  const fsPath = join(specPath, 'sources', 'failure-signals.json');
+  if (existsSync(fsPath)) {
+    try {
+      const manifest = JSON.parse(readFileSync(fsPath, 'utf-8'));
+      for (const sig of manifest.signals || []) {
+        if (!sig.probe_file || !existsSync(join(specPath, sig.probe_file))) {
+          broken.push(`${label}: missing failure-signal probe ${sig.probe_file || sig.id}`);
+        }
+      }
+    } catch (err) {
+      broken.push(`${label}: unreadable failure-signals.json (${err.message})`);
+    }
+  }
+  return count;
+}
+
+function diagnoseExternalSources(cwd) {
+  const broken = [];
+  let checkedSpecs = 0;
+  let totalSources = 0;
+  for (const dirName of ['specs', 'qa']) {
+    const base = join(cwd, dirName);
+    if (!existsSync(base)) continue;
+    let entries;
+    try {
+      entries = readdirSync(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      checkedSpecs += 1;
+      totalSources += inspectSpecExternalSources(join(base, entry.name), `${dirName}/${entry.name}`, broken);
+    }
+  }
+  return {
+    status: broken.length > 0 ? 'warning' : totalSources > 0 ? 'ok' : 'not_configured',
+    checkedSpecs,
+    totalSources,
+    broken,
+  };
+}
+
+function diagnoseMemoryPromotion(cwd) {
+  try {
+    const candidates = findPromotionCandidates(cwd, { minOccurrences: 2 });
+    return {
+      status: candidates.length > 0 ? 'warning' : 'ok',
+      candidateCount: candidates.length,
+      candidates,
+    };
+  } catch {
+    return { status: 'ok', candidateCount: 0, candidates: [] };
+  }
 }
 
 function diagnoseModelPolicy(loomDir) {

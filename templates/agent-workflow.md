@@ -67,6 +67,11 @@
 
 - `gate: human-approval` 必须等待明确审批；所需反馈必须是真实审查结论，
   不为清除门禁补一行 PASS。要求 runner/reviewer/ownership 的 gate 不因 approve 被绕过。
+- `feature` / `refactor` 流水线采用**单次前置意图与红线 Gate（`approved`）**：brainstorming 达成
+  shared understanding 后自动衔接 detail-expansion → planning → analyze-artifacts，再于 `approved`
+  一次确认业务结果、正反验收示例、红线约束、隐含假设与规划摘要，减少中间人工停机。
+- 配置 `model_policy` 时，`strong` 档位默认开启 `elastic_owns: true`，允许在隔离 worktree 内进行
+  跨文件微调并记录到 `elastic_expanded` 审计清单，但仍严格阻断敏感红线路径与冻结规格契约。
 - outputs 声明阶段 handoff 时，先写 handoff/checkpoint，再调用 `loom_advance_pipeline`
   或 `loom run --advance` 按正常门禁推进。checkpoint 只保存紧凑事实。
 - 阶段压缩可选。OpenCode 可选择 `loom_compact_closed_stage` 代替普通推进。它先按相同门禁

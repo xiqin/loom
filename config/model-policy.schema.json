@@ -29,9 +29,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "low": { "type": "string", "minLength": 1, "pattern": "\\S" },
-        "medium": { "type": "string", "minLength": 1, "pattern": "\\S" },
-        "high": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        "low": { "$ref": "#/definitions/dispatchTarget" },
+        "medium": { "$ref": "#/definitions/dispatchTarget" },
+        "high": { "$ref": "#/definitions/dispatchTarget" }
       }
     },
     "profiles": {
@@ -56,6 +56,25 @@
     }
   },
   "definitions": {
+    "reasoningEffort": {
+      "type": "string",
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort hint applied when the host supports per-task effort selection."
+    },
+    "dispatchTarget": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "pattern": "\\S" },
+        {
+          "type": "object",
+          "required": ["model"],
+          "additionalProperties": false,
+          "properties": {
+            "model": { "type": "string", "minLength": 1, "pattern": "\\S" },
+            "reasoning_effort": { "$ref": "#/definitions/reasoningEffort" }
+          }
+        }
+      ]
+    },
     "tierProfile": {
       "type": "object",
       "additionalProperties": false,
@@ -67,7 +86,16 @@
           "uniqueItems": true,
           "items": { "type": "string", "enum": ["low", "medium", "high"] }
         },
-        "escalate_after_failures": { "type": "integer", "minimum": 1 }
+        "escalate_after_failures": { "type": "integer", "minimum": 1 },
+        "reasoning_effort": { "$ref": "#/definitions/reasoningEffort" },
+        "elastic_owns": {
+          "type": "boolean",
+          "description": "Allow cross-file micro-adjustments inside the Git worktree without halting for owns re-approval; protected redline paths still block and expanded files are audited."
+        },
+        "macro_packet": {
+          "type": "boolean",
+          "description": "Allow larger cohesive domain-level tasks (relaxed low/medium complexity floor) for frontier strong models while retaining interface contracts and frozen expectations."
+        }
       }
     }
   }

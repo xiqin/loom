@@ -159,6 +159,27 @@
     "config/quality-adoption.json",
     "eslint.config.js",
     ".prettierrc.json",
-    "tsconfig.quality.json"
+    "tsconfig.quality.json",
+    "config/harness.schema.json",
+    "config/routine.schema.json",
+    "src/core/harness-diagnostics.js",
+    "src/core/live-verification-runner.js",
+    "src/core/routine-engine.js",
+    "src/core/memory-promotion.js",
+    "src/core/ci-tamper-check.js",
+    "src/core/feedback-ingest.js",
+    "src/core/cognitive-review.js",
+    "src/core/continuation-controller.js",
+    "src/commands/routine.js",
+    "src/commands/feedback.js",
+    "src/commands/continue.js",
+    "tests/unit/principle-trio-and-elastic-owns.test.js",
+    "tests/unit/live-verification-and-harness.test.js",
+    "tests/unit/routine-engine.test.js",
+    "tests/unit/batch1-promotion-reversibility-tamper.test.js",
+    "tests/unit/batch2-outcome-feedback-cognitive.test.js",
+    "tests/unit/batch3-continuation-and-macro-packet.test.js",
+    "tests/unit/closure-integration.test.js",
+    "tests/unit/audit-round2-closures.test.js"
   ]
 }

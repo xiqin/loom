@@ -44,6 +44,38 @@
       "optionalVariables": []
     },
     {
+      "id": "product",
+      "sourceFile": "templates/product.md",
+      "outputPath": ".loom/rules/product.md",
+      "description": "产品原则 — 产品定位、业务结果信号、取舍优先级与产品红线",
+      "requiredVariables": [
+        "PRODUCT_NAME",
+        "PRODUCT_ONELINE",
+        "TARGET_USERS",
+        "CORE_VALUE",
+        "PLATFORM",
+        "UI_STYLE",
+        "PROTOTYPE_AUDIENCE"
+      ],
+      "optionalVariables": []
+    },
+    {
+      "id": "design",
+      "sourceFile": "templates/design.md",
+      "outputPath": ".loom/rules/design.md",
+      "description": "设计与交互规范 — 交互手感、视口基线、降级反馈与公开契约品味",
+      "requiredVariables": ["PROJECT_NAME", "TECH_STACK_SUMMARY"],
+      "optionalVariables": []
+    },
+    {
+      "id": "security",
+      "sourceFile": "templates/security.md",
+      "outputPath": ".loom/rules/security.md",
+      "description": "双向安全威胁模型 — 必须严守的安全红线与无需过度防御的内部受控区",
+      "requiredVariables": ["PROJECT_NAME", "TECH_STACK_SUMMARY"],
+      "optionalVariables": []
+    },
+    {
       "id": "agents",
       "sourceFile": "templates/agents.md",
       "outputPath": "AGENTS.md",

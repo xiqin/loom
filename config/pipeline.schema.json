@@ -41,7 +41,7 @@
       ],
       "interactive": true,
       "autoTransition": false,
-      "nextOnSuccess": "等待用户确认 spec 后转 detail-expansion",
+      "nextOnSuccess": "达成 shared understanding 并输出 spec.md / requirements.json 后直接转 detail-expansion（与 plan 合并到 approved 单次前置门禁）",
       "banner": "执行中：loom-brainstorming"
     },
     "detail-expansion": {
@@ -130,7 +130,7 @@
       ],
       "interactive": true,
       "autoTransition": false,
-      "nextOnSuccess": "等待用户确认 plan 后转 analyze-artifacts",
+      "nextOnSuccess": "完成计划拆解后直接转 analyze-artifacts，随后在 approved 单次前置门禁由用户一次性确认",
       "banner": "执行中：loom-writing-plans"
     },
     "analyze-artifacts": {
@@ -181,7 +181,7 @@
       "step": null,
       "skill": null,
       "command": null,
-      "description": "用户已确认计划，等待执行（检查点状态）",
+      "description": "唯一前置意图与红线门禁（Intent & Boundary Gate）：用户一次确认业务结果、红线、隐含假设与计划摘要，批准后进入自治执行",
       "allowedTransitions": [
         "git-worktree",
         "failed"

@@ -18,6 +18,26 @@ import { OPTIONAL_COMPACTION_GUIDANCE } from '../core/compression-guidance.js';
 import { loadContextIndex, DOC_KEYS } from '../core/context-index.js';
 import { SkillLoader } from '../core/skill-loader.js';
 import { PipelineSelector } from '../core/pipeline-selector.js';
+import { diagnoseAppHarness } from '../core/harness-diagnostics.js';
+import {
+  captureCorrectionMemory,
+  findPromotionCandidates,
+  promoteMemoryEntry,
+} from '../core/memory-promotion.js';
+import { ingestExternalFeedback } from '../core/feedback-ingest.js';
+import {
+  buildCognitiveReviewBrief,
+  renderCognitiveReviewMarkdown,
+} from '../core/cognitive-review.js';
+import {
+  bindContinuation,
+  inspectContinuationStatus,
+  pauseContinuation,
+  planNextContinuationStep,
+  readContinuationRecord,
+  resumeContinuation,
+} from '../core/continuation-controller.js';
+import { listRoutines } from '../core/routine-engine.js';
 import { getSnapshot } from './telemetry.js';
 import { runDetailExpansionCheck } from '../../skills/loom-detail-expansion/scripts/check-detail-expansion.mjs';
 import { runAnalyzeArtifacts } from '../../skills/loom-analyze-artifacts/scripts/analyze-artifacts.mjs';
@@ -479,6 +499,98 @@ export const TOOL_DEFINITIONS = [
         worktree_root: { type: 'string', description: '仅用于查找隔离工作树中的测试和证据引用' }
       }
     }
+  },
+  {
+    name: 'loom_diagnose_harness',
+    group: 'context',
+    description: 'Diagnose local runtime App Harness observability & operability readiness (start, healthcheck, seeds, probes, failure/degradation).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_root: { type: 'string', description: 'Optional project root override' },
+        config_path: { type: 'string', description: 'Optional explicit harness config path' }
+      }
+    }
+  },
+  {
+    name: 'loom_memory_promote',
+    group: 'memory',
+    description: 'Scan repeated correction patterns (>=2), capture a human correction immediately, or promote repeated mistakes into a hook/principle/validator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['scan', 'capture', 'promote'], default: 'scan' },
+        project_root: { type: 'string', description: 'Optional project root override' },
+        min_occurrences: { type: 'number', description: 'Repeat threshold for scan (default 2)' },
+        reason: { type: 'string', description: 'Correction reason (action=capture)' },
+        why: { type: 'string', description: 'Why the rule is needed (action=capture)' },
+        missing_context: { type: 'string', description: 'Missing context/constraint (action=capture)' },
+        root_cause_key: { type: 'string', description: 'Stable grouping key (capture/promote)' },
+        entry_id: { type: 'string', description: 'Memory entry ID to promote (action=promote)' },
+        target: { type: 'string', enum: ['hook', 'principle', 'validator'], description: 'Promotion target (action=promote)' },
+        pattern: { type: 'string', description: 'Regex pattern for hook/validator promotion' },
+        rule_name: { type: 'string', description: 'Rule name for hook/validator promotion' },
+        principle_doc: { type: 'string', enum: ['product', 'design', 'security', 'constitution'], description: 'Target principle doc' }
+      }
+    }
+  },
+  {
+    name: 'loom_feedback_ingest',
+    group: 'pipeline',
+    description: 'Ingest real-world external feedback (github-issue, pr-review, sentry-error, ci-log, ticket) into canonical sources/SRC-nnn and failure-signals.json.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec_dir: { type: 'string', description: 'Target spec directory (optional if attached)' },
+        project_root: { type: 'string', description: 'Optional project root override' },
+        source_type: { type: 'string', enum: ['github-issue', 'pr-review', 'sentry-error', 'ci-log', 'ticket'], default: 'ticket' },
+        text: { type: 'string', description: 'Feedback payload text or JSON string' },
+        behavior_id: { type: 'string', description: 'Related REQ-xxx-Bnn behavior id', default: 'REQ-001-B01' },
+        locator: { type: 'string', description: 'Optional external URL or ticket locator' }
+      },
+      required: ['text']
+    }
+  },
+  {
+    name: 'loom_review_brief',
+    group: 'pipeline',
+    description: 'Generate an anti-cognitive-surrender review brief with assumptions, unverified blind spots, multi-language Mermaid impact graph, and comprehension checks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec_dir: { type: 'string', description: 'Spec directory (optional if attached)' },
+        project_root: { type: 'string', description: 'Optional project root override' },
+        base_ref: { type: 'string', description: 'Git base ref (default HEAD~1)', default: 'HEAD~1' },
+        head_ref: { type: 'string', description: 'Git head ref or WORKTREE (default HEAD)', default: 'HEAD' },
+        include_markdown: { type: 'boolean', description: 'Include rendered Markdown brief', default: true }
+      }
+    }
+  },
+  {
+    name: 'loom_continue_plan',
+    group: 'pipeline',
+    description: 'Host-agnostic autonomous continuation controller (bind, status, next, pause, resume) that respects human-approval gates and blockers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['bind', 'status', 'next', 'pause', 'resume'], default: 'status' },
+        spec_dir: { type: 'string', description: 'Spec directory (optional if attached)' },
+        project_root: { type: 'string', description: 'Optional project root override' },
+        host: { type: 'string', enum: ['claude-code', 'codex', 'opencode', 'ci-headless', 'generic'] },
+        reason: { type: 'string', description: 'Pause reason (action=pause)' }
+      }
+    }
+  },
+  {
+    name: 'loom_routine_list',
+    group: 'pipeline',
+    description: 'List configured unattended maintenance routines in .loom/routines/ with dry-run freshness and enabled readiness.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_root: { type: 'string', description: 'Optional project root override' }
+      }
+    }
   }
 ];
 
@@ -696,6 +808,36 @@ const TOOL_SECURITY = {
     },
   },
   loom_verify_artifacts: READ_ONLY,
+  loom_diagnose_harness: READ_ONLY,
+  loom_review_brief: READ_ONLY,
+  loom_routine_list: READ_ONLY,
+  loom_memory_promote: {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    loom: {
+      risk: 'medium',
+      effects: ['file', 'memory'],
+      writes: ['.loom/memory/store.json', '.loom/hooks/promoted-rules.json', '.loom/rules/*.md', '.loom/validators/promoted-*.json'],
+      requiresUserConfirmation: false,
+    },
+  },
+  loom_feedback_ingest: {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    loom: {
+      risk: 'low',
+      effects: ['file', 'memory'],
+      writes: ['sources/FB-*/v1.txt', 'sources/failure-signals.json', 'sources/probes/fb-*.mjs'],
+      requiresUserConfirmation: false,
+    },
+  },
+  loom_continue_plan: {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    loom: {
+      risk: 'low',
+      effects: ['state', 'file'],
+      writes: ['continuation.state.json'],
+      requiresUserConfirmation: false,
+    },
+  },
 };
 
 for (const tool of TOOL_DEFINITIONS) {
@@ -709,18 +851,18 @@ for (const tool of TOOL_DEFINITIONS) {
 export const CAPABILITY_GROUPS = {
   context: {
     title: '上下文（渐进式披露）',
-    when: '需要项目宪章 / 结构化记忆里的某块信息时。先取目录（不带 section）看有什么，再按节召回，避免整文件进上下文。',
-    tools: ['loom_get_context', 'loom_get_skill_context'],
+    when: '需要项目宪章 / 原则三件套 / 结构化记忆 / 运行态脚手架就绪度时。先取目录（不带 section）看有什么，再按节召回，避免整文件进上下文。',
+    tools: ['loom_get_context', 'loom_get_skill_context', 'loom_diagnose_harness'],
   },
   pipeline: {
     title: '流水线（状态机）',
-    when: '推进开发流程、查当前阶段该做什么、推进/审批/更新任务状态时。强调"状态感知"：先读 pipeline context 了解现状，再决定动作。',
-    tools: ['loom_get_project_status', 'loom_get_pipeline_context', 'loom_select_pipeline', 'loom_advance_pipeline', 'loom_approve_gate', 'loom_update_task_state', 'loom_write_handoff', 'loom_stage_checkpoint', 'loom_adjust_pipeline', 'loom_validate_plan', 'loom_detail_expansion_check', 'loom_analyze_artifacts', 'loom_converge', 'loom_omission_hunt', 'loom_verify_artifacts'],
+    when: '推进开发流程、查当前阶段该做什么、推进/审批/更新任务状态、生成反认知投降简报、回流外部反馈或规划跨宿主接续时。',
+    tools: ['loom_get_project_status', 'loom_get_pipeline_context', 'loom_select_pipeline', 'loom_advance_pipeline', 'loom_approve_gate', 'loom_update_task_state', 'loom_write_handoff', 'loom_stage_checkpoint', 'loom_adjust_pipeline', 'loom_validate_plan', 'loom_detail_expansion_check', 'loom_analyze_artifacts', 'loom_converge', 'loom_omission_hunt', 'loom_verify_artifacts', 'loom_feedback_ingest', 'loom_review_brief', 'loom_continue_plan', 'loom_routine_list'],
   },
   memory: {
     title: '结构化记忆',
-    when: '需要历史决策 / 踩坑 / 偏好，或要记录新结论时。读用 loom_get_memory，写用 loom_add_memory。',
-    tools: ['loom_get_memory', 'loom_add_memory'],
+    when: '需要历史决策 / 踩坑 / 偏好，记录新结论，或扫描/晋升重复纠错规则时。',
+    tools: ['loom_get_memory', 'loom_add_memory', 'loom_memory_promote'],
   },
   retrieval: {
     title: '多路检索（codegraph，外部 MCP）',
@@ -1221,6 +1363,82 @@ const TOOL_HANDLERS = {
     const abs = safeResolveSpecDir(projectRoot, specDir);
     const r = verifyArtifacts({ specDir: abs, worktreeRoot: args.worktree_root || null });
     return { ok: r.ok, errors: r.errors || [], warnings: r.warnings || [], spec_dir: r.specDir };
+  },
+
+  loom_diagnose_harness({ args, projectRoot }) {
+    return diagnoseAppHarness(projectRoot, { configPath: args.config_path || null });
+  },
+
+  loom_memory_promote({ args, projectRoot }) {
+    const action = args.action || 'scan';
+    if (action === 'scan') {
+      return { ok: true, candidates: findPromotionCandidates(projectRoot, { minOccurrences: positiveInt(args.min_occurrences, 2) }) };
+    }
+    if (action === 'capture') {
+      return captureCorrectionMemory({
+        projectRoot,
+        reason: args.reason,
+        why: args.why || null,
+        missingContext: args.missing_context || null,
+        rootCauseKey: args.root_cause_key || null,
+        createIfMissing: true,
+      });
+    }
+    return promoteMemoryEntry({
+      projectRoot,
+      entryId: args.entry_id || null,
+      rootCauseKey: args.root_cause_key || null,
+      target: args.target || 'principle',
+      ruleName: args.rule_name || null,
+      pattern: args.pattern || null,
+      principleDoc: args.principle_doc || 'security',
+    });
+  },
+
+  loom_feedback_ingest({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    return ingestExternalFeedback({
+      projectRoot,
+      specDir: abs,
+      sourceType: args.source_type || 'ticket',
+      payloadText: args.text,
+      behaviorId: args.behavior_id || 'REQ-001-B01',
+      locator: args.locator || null,
+    });
+  },
+
+  loom_review_brief({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const brief = buildCognitiveReviewBrief({
+      projectRoot,
+      specDir: abs,
+      baseRef: args.base_ref || 'HEAD~1',
+      headRef: args.head_ref || 'HEAD',
+    });
+    return args.include_markdown === false
+      ? { ok: true, brief }
+      : { ok: true, brief, markdown: renderCognitiveReviewMarkdown(brief) };
+  },
+
+  loom_continue_plan({ args, specDir, projectRoot }) {
+    if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const abs = safeResolveSpecDir(projectRoot, specDir);
+    const action = args.action || 'status';
+    if (action === 'bind') return bindContinuation({ projectRoot, specDir: abs, host: args.host || 'generic' });
+    if (action === 'pause') return pauseContinuation({ projectRoot, specDir: abs, reason: args.reason || 'paused' });
+    if (action === 'resume') return resumeContinuation({ projectRoot, specDir: abs });
+    if (action === 'next') return planNextContinuationStep({ projectRoot, specDir: abs });
+    return {
+      ok: true,
+      record: readContinuationRecord(abs),
+      inspection: inspectContinuationStatus({ projectRoot, specDir: abs }),
+    };
+  },
+
+  loom_routine_list({ projectRoot }) {
+    return listRoutines(projectRoot);
   },
 };
 

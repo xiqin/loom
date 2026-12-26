@@ -92,10 +92,19 @@ export function initProject(options = {}) {
     ? templateDir : resolveTemplateDir();
   writeRendered(guideTemplates, 'agent-workflow.md', join(cwd, '.loom', 'contexts', 'agent-workflow.md'), variables, result, force);
 
-  // dev 角色：工程上下文（宪章 / subagent 上下文）+ 图后端配置
+  // dev 角色：工程上下文（宪章 / 原则三件套 / subagent 上下文）+ 图后端配置
   if (roles.has('dev')) {
     const constitutionPath = join(cwd, '.loom', 'rules', 'constitution.md');
     writeRendered(templateDir, 'constitution.md', constitutionPath, variables, result, force);
+    if (!roles.has('pm') && existsSync(join(templateDir, 'product.md'))) {
+      writeRendered(templateDir, 'product.md', join(cwd, '.loom', 'rules', 'product.md'), variables, result, force);
+    }
+    if (existsSync(join(templateDir, 'design.md'))) {
+      writeRendered(templateDir, 'design.md', join(cwd, '.loom', 'rules', 'design.md'), variables, result, force);
+    }
+    if (existsSync(join(templateDir, 'security.md'))) {
+      writeRendered(templateDir, 'security.md', join(cwd, '.loom', 'rules', 'security.md'), variables, result, force);
+    }
     const constitution = readTextIfExists(constitutionPath) || '';
     writeFile(
       join(cwd, '.loom', 'contexts', 'subagent-context.md'),
@@ -115,6 +124,9 @@ export function initProject(options = {}) {
       result,
       force
     );
+    if (!roles.has('dev') && existsSync(join(templateDir, 'design.md'))) {
+      writeRendered(templateDir, 'design.md', join(cwd, '.loom', 'rules', 'design.md'), variables, result, force);
+    }
   }
 
   const tools = detectTools(cwd, options.tools);
@@ -298,6 +310,13 @@ function buildVariables(facts) {
   return {
     PROJECT_NAME: facts.projectName,
     PROJECT_DESC: facts.projectDesc,
+    PRODUCT_NAME: facts.projectName,
+    PRODUCT_ONELINE: facts.projectDesc,
+    TARGET_USERS: '[TODO: 目标用户]',
+    CORE_VALUE: '[TODO: 核心业务价值]',
+    PLATFORM: '[TODO: 运行平台（Web / 移动端 / CLI / API）]',
+    UI_STYLE: '[TODO: 交互与视觉风格]',
+    PROTOTYPE_AUDIENCE: '[TODO: 原型或方案评审受众]',
     INIT_DATE: new Date().toISOString().slice(0, 10),
     TECH_STACK_SUMMARY: stack,
     LANGUAGE: tech.language,
@@ -420,10 +439,12 @@ function detectRoles(explicitRoles) {
 // 按角色生成入口文件「必读上下文」清单，只列出实际会生成的文件
 function buildRequiredContext(roles, graphBackend = 'codegraph') {
   const items = [];
-  if (roles.has('pm')) {
-    items.push('`.loom/rules/product.md`：产品定位、目标用户、原型约束（PM 视角）。');
+  if (roles.has('pm') || roles.has('dev')) {
+    items.push('`.loom/rules/product.md`：产品定位、业务结果信号、取舍优先级与产品红线。');
+    items.push('`.loom/rules/design.md`：设计与交互规范、视口/降级契约与公开 API/CLI 品味。');
   }
   if (roles.has('dev')) {
+    items.push('`.loom/rules/security.md`：双向安全威胁模型（必须守住的红线 + 无需过度防御的内部受控区）。');
     items.push('`.loom/rules/constitution.md`：项目原则、技术栈、目录分层、架构模式、验证命令和红线。');
     items.push(renderGraphBackendContextItem(graphBackend));
   }

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { captureCodeSnapshot, resolveVerificationDirectory } from './code-snapshot.js';
+import { captureCorrectionMemory } from './memory-promotion.js';
 import { evaluateReviewIndependence } from './model-policy.js';
 import { listPolicyArtifacts, policyArtifactPath, readPolicyArtifact } from './policy-artifacts.js';
 import { validateFindingsContract, validateReceiptContract } from './receipt-contract.js';
@@ -165,6 +166,37 @@ export function validateReviewReceipts({
   };
 }
 
+function captureReviewRejectionMemory({ root, spec, taskId, role, actor, verdict, findings }) {
+  if (!['fail', 'blocked', 'changes_requested'].includes(verdict)) return;
+  try {
+    const primaryFinding = findings.findings?.[0];
+    const summary =
+      primaryFinding?.message ||
+      primaryFinding?.summary ||
+      primaryFinding?.description ||
+      primaryFinding?.id ||
+      verdict;
+    const findingKey =
+      primaryFinding?.rule ||
+      primaryFinding?.category ||
+      (primaryFinding?.kind && primaryFinding?.message
+        ? `${primaryFinding.kind}-${primaryFinding.message}`
+        : `${role}-${verdict}`);
+    captureCorrectionMemory({
+      projectRoot: root,
+      reason: `Review (${role}) rejected ${taskId} [${verdict}]: ${summary}`,
+      why: 'Captured immediately on non-passing review receipt to prevent repeat review rejections.',
+      stage: 'task-review',
+      specDir: relative(root, spec).replaceAll('\\', '/'),
+      tags: ['review-rejection', role, taskId],
+      rootCauseKey: findingKey,
+      author: actor || 'loom-review-gate',
+    });
+  } catch {
+    // Best-effort capture; never fail review receipt recording.
+  }
+}
+
 export function recordReview({
   projectRoot, specDir, taskId, role, actor, verdict, reportFile, findingsFile, signingKeyFile,
   reviewedBy, executedBy
@@ -193,6 +225,7 @@ export function recordReview({
     mkdirSync(join(spec, 'receipts', 'reviews'), { recursive: true });
     policyArtifactPath(spec, 'receipts/reviews');
     const written = writeReceipt({ specDir: spec, subdir: 'reviews', receipt });
+    captureReviewRejectionMemory({ root, spec, taskId, role, actor, verdict, findings });
     return { ok: true, path: written.path, verdict, signed: Boolean(signingKey), semantic_verification: 'reviewer-declared' };
   } catch (error) {
     errors.push(error.message);

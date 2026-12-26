@@ -107,9 +107,11 @@ CLI 可选参数：
   memory/store.json                       # 所有角色，结构化记忆源
   memory/MEMORY.md                        # 所有角色，只读导出视图
   workflow.yaml                           # 所有角色（单文件，含全部 pipeline）
-  rules/product.md                        # 选择 pm 角色时
-  rules/constitution.md                   # 选择 dev 角色时
-  contexts/subagent-context.md            # 选择 dev 角色时
+  rules/product.md                        # 产品原则（业务结果信号、取舍优先级与产品红线）
+  rules/design.md                         # 设计与交互规范（视口/降级契约与公开 API/CLI 品味）
+  rules/security.md                       # dev 角色，双向安全威胁模型（防漏防 + 防过度保守）
+  rules/constitution.md                   # dev 角色，工程宪章与构建/测试命令
+  contexts/subagent-context.md            # dev 角色，压缩事实上下文
   contexts/agent-workflow.md              # 所有角色，短入口引用的按需指南
 AGENTS.md                       # 选择 Codex/OpenCode/Claude Code 时
 CLAUDE.md               # 选择 Claude Code 时

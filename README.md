@@ -13,8 +13,8 @@ AI 工程化框架。把需求、规范、上下文、执行过程"织"成一套
 
 - 一套 **skills + commands + hooks** 的集合，注入到 AI 编程工具中
 - 一条 **按任务类型自适应的开发流水线**：根据 `feature / bugfix / hotfix / refactor / quickfix / chore / qa / pm-prototype` 自动选择对应步骤
-- 一个 **CLI 工具**（`loom`），负责安装、更新、诊断、卸载，以及流水线执行（`run`/`status`/`tasks`/`index`）、证据导出（`evidence`）、结构化记忆（`memory`）和 MCP server（`mcp-serve`）
-- 一个 **项目初始化器**（`/loom-init-project` 或 `loom init-project`），自动扫描项目生成宪章、结构化记忆和 agent 入口
+- 一个 **CLI 工具**（`loom`），负责安装、更新、诊断（含运行态脚手架体检 `doctor --harness`）、卸载，以及流水线执行（`run`/`status`/`tasks`/`index`/`continue`）、本地运行态验证（`verify live`）、无人值守巡检（`routine`）、反馈回流（`feedback ingest`）、反认知投降审查（`review brief`/`ab-demo`）、证据导出（`evidence`）、结构化记忆与重复错误晋升（`memory capture-correction`/`promote`）和 MCP server（`mcp-serve`）
+- 一个 **项目初始化器**（`/loom-init-project` 或 `loom init-project`），自动扫描项目生成宪章、原则三件套（`product.md` / `design.md` / 双向威胁模型 `security.md`）、结构化记忆和 agent 入口
 
 从需求描述出发，经过头脑风暴、计划拆解、隔离开发、代码审查，最终交付。
 

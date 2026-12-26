@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { PipelineEngine } from '../core/pipeline-engine.js';
 import { PipelineSelector } from '../core/pipeline-selector.js';
 import { SpecLock } from '../core/lock.js';
 import { parseVerdict } from '../core/artifact-checker.js';
+import { captureCorrectionMemory } from '../core/memory-promotion.js';
 import { resolvePipelineDir } from '../core/spec-dir.js';
 import { finalizeReports, printFinalizeResult } from './finalize.js';
 
@@ -35,6 +36,46 @@ function printResult(result, success, failure) {
     console.error(failure(result));
     process.exitCode = 1;
   }
+}
+
+function printVerdictReport(absSpecDir, verdictFile) {
+  const reportFile = verdictFile || 'qa-report.md';
+  const reportPath = join(absSpecDir, reportFile);
+  if (!existsSync(reportPath)) {
+    console.error(`\n  ✗ ${reportFile} not found in ${absSpecDir}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const content = readFileSync(reportPath, 'utf-8');
+  const verdict = parseVerdict(content) || 'FAIL';
+  console.log(verdict);
+  if (verdict === 'PASS') process.exitCode = 0;
+  else if (verdict === 'PARTIAL') process.exitCode = 2;
+  else process.exitCode = 1;
+}
+
+function applyTaskStatusUpdate(engine, cwd, absSpecDir, options) {
+  const patch = { status: options.taskStatus };
+  if (options.blocker) patch.blocker = options.blocker;
+  if (options.taskStatus === 'failed') {
+    const current = engine.store.readTask(options.task);
+    if (current) patch.retry_count = (current.retry_count || 0) + 1;
+  }
+  const state = engine.store.updateTask(options.task, patch);
+  if (options.taskStatus === 'failed' || options.taskStatus === 'blocked') {
+    try {
+      captureCorrectionMemory({
+        projectRoot: cwd,
+        reason: `Task ${options.task} ${options.taskStatus}${options.blocker ? `: ${options.blocker}` : ''}`,
+        why: 'Captured immediately on task failure or circuit-breaker block.',
+        stage: 'executing',
+        specDir: relative(resolve(cwd), absSpecDir).replaceAll('\\', '/'),
+        tags: ['task-interruption', options.task, options.taskStatus],
+        author: 'loom-run',
+      });
+    } catch { /* Best-effort memory capture. */ }
+  }
+  console.log(`  ✓ ${options.task} → ${state.status}`);
 }
 
 export default async function run(options) {
@@ -71,19 +112,7 @@ export default async function run(options) {
   const lock = new SpecLock(absSpecDir);
 
   if (options.verdict) {
-    const reportFile = options.verdictFile || 'qa-report.md';
-    const reportPath = join(absSpecDir, reportFile);
-    if (!existsSync(reportPath)) {
-      console.error(`\n  ✗ ${reportFile} not found in ${absSpecDir}\n`);
-      process.exitCode = 1;
-      return;
-    }
-    const content = readFileSync(reportPath, 'utf-8');
-    const verdict = parseVerdict(content) || 'FAIL';
-    console.log(verdict);
-    if (verdict === 'PASS') process.exitCode = 0;
-    else if (verdict === 'PARTIAL') process.exitCode = 2;
-    else process.exitCode = 1;
+    printVerdictReport(absSpecDir, options.verdictFile);
     return;
   }
 
@@ -98,18 +127,7 @@ export default async function run(options) {
   }
 
   if (options.task && options.taskStatus) {
-    await withWriteLock(lock, options, () => {
-      const patch = { status: options.taskStatus };
-      if (options.blocker) patch.blocker = options.blocker;
-      if (options.taskStatus === 'reviewing' || options.taskStatus === 'failed') {
-        const current = engine.store.readTask(options.task);
-        if (current && options.taskStatus === 'failed') {
-          patch.retry_count = (current.retry_count || 0) + 1;
-        }
-      }
-      const state = engine.store.updateTask(options.task, patch);
-      console.log(`  ✓ ${options.task} → ${state.status}`);
-    });
+    await withWriteLock(lock, options, () => applyTaskStatusUpdate(engine, cwd, absSpecDir, options));
     return;
   }
 

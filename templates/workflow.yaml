@@ -35,8 +35,8 @@ defaults:
 #     - { match: "<model-a>*", tier: light }
 #     - { match: "<model-b>*", tier: standard }
 #     - { match: "<model-c>*", tier: strong }
-#   dispatch:                     # 可选：支持按子任务指定模型的宿主，task 复杂度 → 派发模型
-#     low: "<model-a>"
+#   dispatch:                     # 可选：支持按子任务指定模型/推理强度的宿主，task 复杂度 → 模型名或 { model, reasoning_effort }
+#     low: { model: "<model-a>", reasoning_effort: medium }   # 可选单档覆盖 profiles.<tier>.reasoning_effort
 #     medium: "<model-b>"
 #     high: "<model-c>"
 #   profiles:
@@ -44,14 +44,19 @@ defaults:
 #       prompt_variant: concise
 #       allowed_complexity: [low]
 #       escalate_after_failures: 1
+#       reasoning_effort: medium  # 可选：none | minimal | low | medium | high | xhigh | max（未设时沿用宿主默认）
 #     standard:
 #       prompt_variant: full
 #       allowed_complexity: [low, medium]
 #       escalate_after_failures: 2
+#       reasoning_effort: high
 #     strong:
 #       prompt_variant: full
 #       allowed_complexity: [low, medium, high]
 #       escalate_after_failures: 3
+#       reasoning_effort: high
+#       elastic_owns: true       # 默认 true：强模型允许隔离 worktree 内跨文件微调，越界纳入审计而非停机重批（红线路径仍阻断）
+#       macro_packet: true       # 默认 true：强模型允许按完整功能域宏任务拆解（放宽 low/medium 细碎拆步下限，保留五节契约与冻结预期）
 #   review:
 #     require_different_model: [medium, high]   # 中高复杂度要求 reviewer ≠ implementer 模型（未知身份时放行并标 unverified）
 
@@ -111,7 +116,7 @@ pipelines:
 
       - id: approved
         gate: human-approval
-        description: "等待用户确认 plan 后继续"
+        description: "唯一前置意图与红线门禁（Intent & Boundary Gate）：一次确认业务结果、正反验收示例、红线约束、隐含假设与规划摘要，批准后进入自治执行"
         next: git-worktree
 
       - id: git-worktree
@@ -128,7 +133,7 @@ pipelines:
         outputs: [test-report.md, traceability.json, handoffs/executing.json]
         gate_verdict: test-report.md
         evidence_required: true
-        validators: [task-state-closure, requirement-task-closure]
+        validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
         description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
 
       - id: converge
@@ -198,7 +203,7 @@ pipelines:
         outputs: [test-report.md, handoffs/executing.json]
         gate_verdict: test-report.md
         evidence_required: true
-        validators: [task-state-closure, requirement-task-closure]
+        validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
         description: "执行修复"
 
       - id: verification
@@ -302,7 +307,7 @@ pipelines:
 
       - id: approved
         gate: human-approval
-        description: "确认重构计划"
+        description: "唯一前置意图与红线门禁（Intent & Boundary Gate）：一次确认重构目标、回滚红线、隐含假设与计划摘要"
         next: executing
 
       - id: executing
@@ -312,7 +317,7 @@ pipelines:
         outputs: [test-report.md, traceability.json, handoffs/executing.json]
         gate_verdict: test-report.md
         evidence_required: true
-        validators: [task-state-closure, requirement-task-closure]
+        validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
         description: "执行重构"
 
       - id: converge
@@ -510,7 +515,7 @@ step_catalog:
     outputs: [test-report.md, traceability.json, handoffs/executing.json]
     gate_verdict: test-report.md
     evidence_required: true
-    validators: [task-state-closure, requirement-task-closure]
+    validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
     description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
     mandatory: true
 

@@ -128,11 +128,11 @@ bin/loom.js → src/cli.js → src/commands/*.js
 | ---------- | -------------------------------------------------- |
 | 项目初始化 | `init-project`                                     |
 | 安装管理   | `install` / `update` / `uninstall`                 |
-| 诊断       | `doctor` / `list` / `start` / `policy`             |
-| 执行引擎   | `run` / `select` / `status` / `evidence` / `dashboard` / `tasks` / `index` / `handoff write` / `finalize` |
-| 协作集成   | `issue import` / `pr evidence`                     |
+| 诊断       | `doctor`（含 `--harness`） / `list` / `start` / `policy check\|check-tamper` |
+| 执行引擎   | `run` / `select` / `status` / `continue` / `verify run\|live\|check` / `routine` / `evidence` / `dashboard` / `tasks` / `index` / `handoff write` / `finalize` |
+| 协作集成   | `issue import`（含 `--from-json`） / `feedback ingest` / `review record\|brief\|ab-demo` / `pr evidence` |
 | 生态扩展   | `plugins list` / `plugins plan` / `plugins marketplace-template` / `plugins marketplace-sync` |
-| 结构化记忆 | `memory add\|list\|export\|merge\|remove\|archive` |
+| 结构化记忆 | `memory add\|list\|export\|merge\|remove\|archive\|capture-correction\|promote` |
 | MCP        | `mcp-serve`                                        |
 
 ### 适配器层
@@ -402,9 +402,9 @@ args = ["mcp-serve"]
 | group    | 工具                                                                                                                               | 用途                                      |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | meta     | `loom_list_capabilities` / `loom_load_tool_group`                                                                                  | 分组能力目录 + 按需加载工具组             |
-| context  | `loom_get_context` / `loom_get_skill_context`                                                                                      | 上下文文件 + Skill 渐进式披露（L0/L1/L2） |
-| pipeline | `loom_get_project_status` / `loom_get_pipeline_context` / `loom_advance_pipeline` / `loom_approve_gate` / `loom_update_task_state` / `loom_select_pipeline` / `loom_adjust_pipeline` / `loom_write_handoff` / `loom_stage_checkpoint` | 流水线状态机 + AI 流程选择 + 运行时调整 + handoff 写入 |
-| memory   | `loom_get_memory` / `loom_add_memory`                                                                                              | 结构化记忆读写                            |
+| context  | `loom_get_context`（支持 `constitution`/`product`/`design`/`security`/`memory`） / `loom_get_skill_context` / `loom_diagnose_harness` | 上下文原则三件套渐进式披露 + 运行态脚手架诊断 |
+| pipeline | `loom_get_project_status` / `loom_get_pipeline_context` / `loom_advance_pipeline` / `loom_approve_gate` / `loom_update_task_state` / `loom_select_pipeline` / `loom_adjust_pipeline` / `loom_write_handoff` / `loom_stage_checkpoint` / `loom_feedback_ingest` / `loom_review_brief` / `loom_continue_plan` / `loom_routine_list` | 流水线状态机 + 流程选择 + 反馈回流 + 反认知投降简报 + 跨宿主接续 + 巡检列表 |
+| memory   | `loom_get_memory` / `loom_add_memory` / `loom_memory_promote`                                                                      | 结构化记忆读写 + 纠错捕获与硬规则晋升     |
 | session  | `loom_attach_spec`                                                                                                                 | 连接级 spec 绑定                          |
 
 ### 上下文渐进式披露（Context 工程）

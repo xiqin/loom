@@ -10,6 +10,7 @@ import {
   parseTaskMetadata, taskStringList, normalizeTaskId, analyzeTaskDependencies, pathOverlaps,
   TASK_COMPLEXITY_LEVELS, complexityRank, evaluateComplexityFloor
 } from '../../../src/core/task-scheduler.js';
+import { resolveDispatchTarget, resolveMacroPacketThresholds } from '../../../src/core/model-policy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -35,14 +36,23 @@ function inferProjectRoot(specDir, explicitProjectRoot) {
   return dirname(abs);
 }
 
-function loadWorkflowThresholds(projectRoot) {
+function loadWorkflowThresholds(projectRoot, { modelTier = null, modelIdentity = null } = {}) {
   try {
     const workflowPath = join(projectRoot, '.loom', 'workflow.yaml');
     if (!existsSync(workflowPath)) return {};
     const parsed = yaml.load(readFileSync(workflowPath, 'utf8'));
+    let macro = {};
+    if (parsed?.model_policy) {
+      const effectiveTier = modelTier || (modelIdentity ? null : resolveDispatchTarget(parsed.model_policy, 'low').tier);
+      macro = resolveMacroPacketThresholds(parsed.model_policy, {
+        tier: effectiveTier,
+        modelIdentity,
+      }).thresholds;
+    }
     const floor = parsed?.defaults?.complexity_floor;
-    if (!floor || typeof floor !== 'object' || Array.isArray(floor)) return {};
+    if (!floor || typeof floor !== 'object' || Array.isArray(floor)) return macro;
     return {
+      ...macro,
       ...(Number.isInteger(floor.max_low_owns) ? { maxLowOwns: floor.max_low_owns } : {}),
       ...(Number.isInteger(floor.min_medium_depends_on) ? { minMediumDependsOn: floor.min_medium_depends_on } : {}),
       ...(Number.isInteger(floor.max_low_behaviors) ? { maxLowBehaviors: floor.max_low_behaviors } : {}),
@@ -99,7 +109,7 @@ export function validatePlan(options = {}) {
   const specDir = options.specDir || process.cwd();
   const projectRoot = inferProjectRoot(specDir, options.projectRoot);
   const complexityThresholds = {
-    ...loadWorkflowThresholds(projectRoot),
+    ...loadWorkflowThresholds(projectRoot, { modelTier: options.modelTier, modelIdentity: options.modelIdentity }),
     ...(options.complexityThresholds || {}),
   };
   const planPath = options.plan || join(specDir, 'plan.md');
@@ -383,6 +393,7 @@ function parseArgs(argv) {
     if (arg === '--spec-dir') options.specDir = argv[++i];
     else if (arg === '--plan') options.plan = argv[++i];
     else if (arg === '--tasks-dir') options.tasksDir = argv[++i];
+    else if (arg === '--model-tier') options.modelTier = argv[++i];
   }
   return options;
 }

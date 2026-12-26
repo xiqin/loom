@@ -10,7 +10,7 @@
 ## 按需索引
 
 - 任务路由、选择、确认、推进、失败恢复与能力边界：`.loom/contexts/agent-workflow.md`。
-- 项目约束与真实构建/检查/测试命令：`.loom/rules/constitution.md`（若存在）；产品规则同理按当前角色读取。
+- 项目约束与真实构建/检查/测试命令：`.loom/rules/constitution.md`（若存在）；原则三件套按需读取 `.loom/rules/product.md`、`design.md`、`security.md`。
 - 流水线声明：`.loom/workflow.yaml`；当前运行：`specs/<name>/pipeline.state.json` 与 `progress.md`。
 - 原始来源、需求与任务：当前 spec 的 `sources/`、`requirements.json`、`plan.md`、`tasks/`、`traceability.json`。
 - 阶段或任务交接：当前 spec 的 `handoffs/`；涉及收据或 packet 时再读对应 `receipts/`、`implementation-packets/`。

@@ -225,6 +225,17 @@ export function validateImplementationExpectations(specDir, taskId, errors = [])
   return validateImplementationPacket(specDir, taskId, errors, { expectationsOnly: true });
 }
 
+function readDeclaredComplexity(content) {
+  const match = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return null;
+  try {
+    const data = yaml.load(match[1], { schema: yaml.JSON_SCHEMA });
+    return data && typeof data === 'object' && !Array.isArray(data) ? data.complexity || null : null;
+  } catch {
+    return 'invalid';
+  }
+}
+
 export function validateFrozenPacketsForComplexTasks(specDir) {
   const errors = [];
   const checkedTasks = [];
@@ -237,8 +248,10 @@ export function validateFrozenPacketsForComplexTasks(specDir) {
       .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
     for (const file of taskFiles) {
       const taskId = basename(file, '.md');
-      const fm = taskFrontmatter(readPolicyArtifact(absSpecDir, `tasks/${file}`).bytes.toString('utf8'));
-      if (fm.complexity !== 'medium' && fm.complexity !== 'high') continue;
+      const raw = readPolicyArtifact(absSpecDir, `tasks/${file}`).bytes.toString('utf8');
+      const declaredComplexity = readDeclaredComplexity(raw);
+      if (declaredComplexity !== 'medium' && declaredComplexity !== 'high') continue;
+      const fm = taskFrontmatter(raw);
       checkedTasks.push(taskId);
       const taskErrors = [];
       const check = validateImplementationExpectations(absSpecDir, taskId, taskErrors);

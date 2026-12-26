@@ -70,18 +70,22 @@ function execute(command, args, root, timeoutMs, fd) {
   });
 }
 
-/**
- * @param {{projectRoot?: string, specDir: string, command: string, args?: string[],
- * stage?: 'executing' | 'verification', timeoutMs?: number, signingKeyFile?: string,
- * requirements?: string[], behaviors?: string[], resolvedFindings?: string[]}} options
- */
-export async function runVerification({
-  projectRoot = process.cwd(), specDir, command, args = [], stage = 'verification',
-  timeoutMs = 300000, signingKeyFile, requirements = [], behaviors = [], resolvedFindings = []
+function isValidSingleLineList(list) {
+  return Array.isArray(list) && !list.some(item => typeof item !== 'string' || !item.trim() || /[\r\n\0]/.test(item));
+}
+
+function validateVerificationInputs({
+  command, args, timeoutMs, stage, requirements, behaviors, resolvedFindings, assumptions, unverified
 }) {
   if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command) ||
     !Array.isArray(args) || args.some(arg => typeof arg !== 'string' || /[\r\n\0]/.test(arg))) {
     throw new Error('command and args must be strings without NUL or newline characters');
+  }
+  if (!isValidSingleLineList(assumptions)) {
+    throw new Error('assumptions must be an array of nonempty single-line strings');
+  }
+  if (!isValidSingleLineList(unverified)) {
+    throw new Error('unverified must be an array of nonempty single-line strings');
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3600000) {
     throw new Error('timeoutMs must be an integer between 1 and 3600000');
@@ -97,14 +101,10 @@ export async function runVerification({
     }
   }
   if (new Set(resolvedFindings).size !== resolvedFindings.length) throw new Error('resolvedFindings must contain unique IDs');
-  const root = realpathSync(resolve(projectRoot));
+}
+
+function prepareVerificationDirs(root, specDir, stage) {
   let spec = resolveVerificationDirectory(root, specDir);
-  const signingKey = signingKeyFile ? loadReceiptSigningKey({ projectRoot: root, specDir: spec, signingKeyFile }) : null;
-  args = [...args];
-  requirements = [...requirements];
-  behaviors = [...behaviors];
-  resolvedFindings = [...resolvedFindings];
-  // Validate the Git root before creating artifacts or starting a command.
   captureCodeSnapshot(root, { specDir: spec });
   mkdirSync(join(spec, 'evidence'), { recursive: true });
   mkdirSync(join(spec, 'receipts', 'tests'), { recursive: true });
@@ -112,14 +112,87 @@ export async function runVerification({
   for (const dir of ['evidence', 'receipts', 'receipts/tests']) {
     if (!inside(spec, realpathSync(join(spec, dir)))) throw new Error('Verification output directory escapes spec directory');
   }
-  const reportName = stage === 'executing' ? 'test-report.md' : 'verify-report.md';
-  const reportPath = join(spec, reportName);
-  // Never follow a pre-existing report symlink when publishing the view.
+  const reportPath = join(spec, stage === 'executing' ? 'test-report.md' : 'verify-report.md');
   try {
     if (realpathSync(reportPath) !== reportPath) throw new Error('Verification report must not be a symlink');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  return { spec, reportPath };
+}
+
+function renderVerificationMarkdown({
+  passed, command, args, exitCode, logRelative, logHash, receiptRelative,
+  snapshotSha, snapshotStable, signingKey, assumptions, requirements, behaviors, unverified
+}) {
+  const cmdDisplay = [command, ...args].join(' ').replaceAll('|', '\\|');
+  const statusText = passed
+    ? `✅ 通过（退出码 ${exitCode ?? 0}）`
+    : `❌ 未通过（退出码 ${exitCode ?? -1}${snapshotStable ? '' : '，源码快照发生变化'}）`;
+  return [
+    '# 自动验真报告',
+    '',
+    `> **结论：${passed ? '通过' : '不通过'}**`,
+    passed
+      ? '> 本次在工作区内执行真实命令校验并生成防伪绑定收据，运行期间源码零篡改。'
+      : '> 本次命令校验未通过或运行期间工作区源码发生变化，请查看下方现场日志排查。',
+    '',
+    '## 1. 本次测试的默认前提',
+    ...(assumptions.length ? assumptions.map(item => `- ${item}`) : ['- （无额外声明前提）']),
+    '',
+    '## 2. 实测项目与结果',
+    '',
+    '| 执行命令 | 结果 | 现场日志位置 |',
+    '| :--- | :--- | :--- |',
+    `| \`${cmdDisplay}\` | ${statusText} | \`${logRelative}\` |`,
+    '',
+    '## 3. 覆盖范围与未测盲区',
+    `- **已验证需求**：${requirements.join(', ') || '（未声明特定 REQ）'}`,
+    `- **已验证行为**：${behaviors.join(', ') || '（未声明特定行为）'}`,
+    ...(unverified.length ? unverified.map(item => `- 未测盲区：${item}`) : ['- 未测盲区：（无）']),
+    '',
+    '<details>',
+    '<summary>展开查看机器验真凭据（供流水线自动校验防伪，人工免读）</summary>',
+    '',
+    `verdict: ${passed ? 'PASS' : 'FAIL'}`,
+    `evidence-command: ${JSON.stringify([command, ...args])}`,
+    `evidence-exit-code: ${exitCode ?? -1}`,
+    `evidence-file: ${logRelative}`,
+    `evidence-sha256: ${logHash}`,
+    `evidence-receipt: ${receiptRelative}`,
+    `evidence-snapshot-sha256: ${snapshotSha}`,
+    `evidence-source: ${signingKey ? 'signed-runner' : 'local-runner'}`,
+    'semantic-verification: not_performed',
+    '',
+    '</details>',
+    ''
+  ].join('\n');
+}
+
+/**
+ * @param {{projectRoot?: string, specDir: string, command: string, args?: string[],
+ * stage?: 'executing' | 'verification', timeoutMs?: number, signingKeyFile?: string,
+ * requirements?: string[], behaviors?: string[], resolvedFindings?: string[],
+ * assumptions?: string[], unverified?: string[]}} options
+ */
+export async function runVerification({
+  projectRoot = process.cwd(), specDir, command, args = [], stage = 'verification',
+  timeoutMs = 300000, signingKeyFile, requirements = [], behaviors = [], resolvedFindings = [],
+  assumptions = [], unverified = []
+}) {
+  validateVerificationInputs({
+    command, args, timeoutMs, stage, requirements, behaviors, resolvedFindings, assumptions, unverified
+  });
+  const root = realpathSync(resolve(projectRoot));
+  const initialSpec = resolveVerificationDirectory(root, specDir);
+  const signingKey = signingKeyFile ? loadReceiptSigningKey({ projectRoot: root, specDir: initialSpec, signingKeyFile }) : null;
+  args = [...args];
+  requirements = [...requirements];
+  behaviors = [...behaviors];
+  resolvedFindings = [...resolvedFindings];
+  assumptions = [...assumptions];
+  unverified = [...unverified];
+  const { spec, reportPath } = prepareVerificationDirs(root, initialSpec, stage);
   const snapshot = captureCodeSnapshot(root, { specDir: spec });
   const runId = randomUUID();
   const logRelative = `evidence/${runId}.log`;
@@ -138,6 +211,7 @@ export async function runVerification({
   } finally {
     closeSync(fd);
   }
+  const snapshotStable = snapshot.sha256 === after?.sha256;
   const execution = {
     runner: 'loom-verification-runner-v1',
     run_id: runId,
@@ -155,7 +229,7 @@ export async function runVerification({
     snapshot_after: after?.sha256 || null
   };
   const passed = result.exitCode === 0 && !result.signal && !result.error &&
-    !result.timedOut && !result.outputLimited && snapshot.sha256 === after?.sha256;
+    !result.timedOut && !result.outputLimited && snapshotStable;
   const logHash = sha256(readFileSync(logPath));
   const built = buildReceipt({
     kind: 'test', stage, verdict: passed ? 'pass' : 'fail', specDir: spec,
@@ -167,23 +241,10 @@ export async function runVerification({
   const written = writeReceipt({ specDir: spec, subdir: 'tests', receipt });
   const receiptRelative = relative(spec, written.path).split(sep).join('/');
   const pendingReport = join(spec, 'evidence', `${runId}.report.tmp`);
-  writeFileSync(pendingReport, [
-    '# Verification Execution',
-    '',
-    `verdict: ${passed ? 'PASS' : 'FAIL'}`,
-    `evidence-command: ${JSON.stringify([command, ...args])}`,
-    `evidence-exit-code: ${result.exitCode ?? -1}`,
-    `evidence-file: ${logRelative}`,
-    `evidence-sha256: ${logHash}`,
-    `evidence-receipt: ${receiptRelative}`,
-    `evidence-snapshot-sha256: ${snapshot.sha256}`,
-    `evidence-source: ${signingKey ? 'signed-runner' : 'local-runner'}`,
-    '',
-    `Declared requirements: ${requirements.join(', ') || '(none)'}`,
-    `Declared behaviors: ${behaviors.join(', ') || '(none)'}`,
-    'semantic-verification: not_performed',
-    ''
-  ].join('\n'), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  writeFileSync(pendingReport, renderVerificationMarkdown({
+    passed, command, args, exitCode: result.exitCode, logRelative, logHash, receiptRelative,
+    snapshotSha: snapshot.sha256, snapshotStable, signingKey, assumptions, requirements, behaviors, unverified
+  }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   renameSync(pendingReport, reportPath);
   return {
     ok: passed, verdict: receipt.verdict, exit_code: result.exitCode,

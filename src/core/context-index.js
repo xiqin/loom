@@ -27,6 +27,9 @@ export const SECTION_TOKEN_BUDGET = 1500;
 // （markdown 解析 yaml 会得到 0 节，召回无意义），故不列入。
 export const DOC_PATHS = {
   constitution: ['rules', 'constitution.md'],
+  product: ['rules', 'product.md'],
+  design: ['rules', 'design.md'],
+  security: ['rules', 'security.md'],
   memory: ['memory', 'MEMORY.md'],
 };
 

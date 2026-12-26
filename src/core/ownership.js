@@ -1,9 +1,55 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readTaskPolicies } from './task-policies.js';
 import { isSpecRuntimeOutput } from './spec-runtime.js';
+
+const DEFAULT_PROTECTED_PREFIXES = [
+  '.git/',
+  '.loom/workflow.yaml',
+  '.loom/policy.json',
+];
+
+function loadProtectedRules(root, specRelative, extraProtected = []) {
+  const raw = [...DEFAULT_PROTECTED_PREFIXES, ...(extraProtected || [])];
+  if (specRelative) {
+    raw.push(
+      `${specRelative}/spec.md`,
+      `${specRelative}/requirements.json`,
+      `${specRelative}/implementation-packets/`
+    );
+  }
+  const policyPath = join(root, '.loom', 'policy.json');
+  if (existsSync(policyPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(policyPath, 'utf8'));
+      if (Array.isArray(parsed?.sensitivePaths)) {
+        for (const item of parsed.sensitivePaths) {
+          if (typeof item === 'string' && item.trim()) raw.push(item.trim());
+        }
+      }
+    } catch {
+      // Ignore malformed optional policy file here; policy check handles schema errors separately.
+    }
+  }
+  return raw.map(entry => entry.replaceAll('\\', '/'));
+}
+
+function isProtectedPath(relPath, protectedPatterns) {
+  const normalized = relPath.replaceAll('\\', '/');
+  const base = basename(normalized);
+  if (base === '.env' || base.startsWith('.env.')) return true;
+  return protectedPatterns.some(pattern => {
+    const clean = pattern.replace(/\/\*\*$/, '/');
+    if (clean.endsWith('/')) return normalized === clean.slice(0, -1) || normalized.startsWith(clean);
+    if (clean.includes('*')) {
+      const escaped = clean.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+      return new RegExp(`^${escaped}$`).test(normalized);
+    }
+    return normalized === clean || normalized.startsWith(`${clean}/`);
+  });
+}
 
 function git(root, args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
@@ -93,10 +139,19 @@ function canonicalChangedPath(root, path) {
   return canonical;
 }
 
-export function validateOwnership({ projectRoot, specDir, baseCommit, taskId } = {}) {
+export function validateOwnership({
+  projectRoot,
+  specDir,
+  baseCommit,
+  taskId,
+  elasticOwns = false,
+  protectedPaths = [],
+} = {}) {
   const errors = [];
+  const warnings = [];
   let changed = [];
   let outside = [];
+  let elasticExpanded = [];
   try {
     const root = worktreeRoot(projectRoot);
     if (typeof baseCommit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit)) {
@@ -113,20 +168,56 @@ export function validateOwnership({ projectRoot, specDir, baseCommit, taskId } =
     const specRelative = relative(root, realpathSync(specDir)).split(sep).join('/');
     changed = listChangedSince(root, baseCommit, specRelative);
     const owned = path => rules.some(rule => path === rule.path || (rule.directory && path.startsWith(`${rule.path}/`)));
-    outside = changed.filter(path => !owned(path) || !owned(canonicalChangedPath(root, path)));
-    for (const path of outside) {
-      errors.push(taskId ? `Changed path is outside ${taskId} owns: ${path}` : `Changed path is outside task owns: ${path}`);
+    const protectedPatterns = elasticOwns ? loadProtectedRules(root, specRelative, protectedPaths) : [];
+    for (const path of changed) {
+      const canonical = canonicalChangedPath(root, path);
+      if (owned(path) && owned(canonical)) continue;
+      if (elasticOwns && !isProtectedPath(path, protectedPatterns) && !isProtectedPath(canonical, protectedPatterns)) {
+        elasticExpanded.push(path);
+        warnings.push(
+          taskId
+            ? `Elastic owns allowed cross-file adjustment outside ${taskId} owns (audited): ${path}`
+            : `Elastic owns allowed cross-file adjustment outside task owns (audited): ${path}`
+        );
+      } else {
+        outside.push(path);
+        const reason = elasticOwns ? 'protected redline path outside owns' : 'outside task owns';
+        errors.push(
+          taskId
+            ? `Changed path is ${elasticOwns ? 'a protected redline path outside' : 'outside'} ${taskId} owns: ${path}`
+            : `Changed path is ${reason}: ${path}`
+        );
+      }
     }
   } catch (error) {
     errors.push(error.message);
   }
-  return { ok: errors.length === 0, errors, changed, outside, base_commit: baseCommit, ...(taskId ? { task_id: taskId } : {}) };
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    changed,
+    outside,
+    elastic_owns: Boolean(elasticOwns),
+    elastic_expanded: elasticExpanded,
+    base_commit: baseCommit,
+    ...(taskId ? { task_id: taskId } : {})
+  };
 }
 
-export function validateTaskOwnership({ projectRoot, specDir, taskId, baseline } = {}) {
+export function validateTaskOwnership({
+  projectRoot,
+  specDir,
+  taskId,
+  baseline,
+  elasticOwns = false,
+  protectedPaths = [],
+} = {}) {
   const errors = [];
+  const warnings = [];
   let changed = [];
   let outside = [];
+  let elasticExpanded = [];
   try {
     if (!taskId) throw new Error('Task ownership check requires taskId');
     if (!baseline || typeof baseline.head !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseline.head)) {
@@ -154,10 +245,34 @@ export function validateTaskOwnership({ projectRoot, specDir, taskId, baseline }
       return before.worktree !== after.worktree || before.staged !== after.staged;
     });
     const owned = path => rules.some(rule => path === rule.path || (rule.directory && path.startsWith(`${rule.path}/`)));
-    outside = changed.filter(path => !owned(path) || !owned(canonicalChangedPath(root, path)));
-    for (const path of outside) errors.push(`Changed path is outside ${taskId} owns: ${path}`);
+    const protectedPatterns = elasticOwns ? loadProtectedRules(root, specRelative, protectedPaths) : [];
+    for (const path of changed) {
+      const canonical = canonicalChangedPath(root, path);
+      if (owned(path) && owned(canonical)) continue;
+      if (elasticOwns && !isProtectedPath(path, protectedPatterns) && !isProtectedPath(canonical, protectedPatterns)) {
+        elasticExpanded.push(path);
+        warnings.push(`Elastic owns allowed cross-file adjustment outside ${taskId} owns (audited): ${path}`);
+      } else {
+        outside.push(path);
+        errors.push(
+          elasticOwns
+            ? `Changed path is a protected redline path outside ${taskId} owns: ${path}`
+            : `Changed path is outside ${taskId} owns: ${path}`
+        );
+      }
+    }
   } catch (error) {
     errors.push(error.message);
   }
-  return { ok: errors.length === 0, errors, changed, outside, task_id: taskId, base_head: baseline?.head || null };
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    changed,
+    outside,
+    elastic_owns: Boolean(elasticOwns),
+    elastic_expanded: elasticExpanded,
+    task_id: taskId,
+    base_head: baseline?.head || null
+  };
 }

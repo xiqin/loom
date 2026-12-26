@@ -41,8 +41,12 @@ user-invocable: true
 3. 占位符扫描：搜索 `TBD`、`TODO`、`implement later`、`fill in details`。
 4. 类型一致性检查：后续 task 使用的类型、方法签名和属性名与前序定义一致。
 5. 最终一致性核验：spec 功能清单在 test-report 中有对应验证；按下方能力证据规则逐项读取适用场景的实际执行结果，核对其支持交付声明，缺证据则补做或明确保留未验证项，不得声称该能力已验证。
-6. Drift Check：确认实现仍匹配 spec 中的用户目标、没有遗漏验收标准、没有引入 spec 外范围、没有违反 constitution、没有留下未验证路径。
-7. 输出 `specs/<date+feature>/verify-report.md`。
+6. Drift Check：确认实现仍匹配 spec 中的用户目标、没有遗漏验收标准、没有引入 spec 外范围、没有违反 constitution、没有留下未声明的盲区。
+7. 按**面向人读的全中文三段式《自动验真报告》标准**输出 `specs/<date+feature>/verify-report.md`（见 `assets/verify-report-template.md`）：
+   - **首屏结论卡**：顶部引用块直接给出 `> **结论：通过**`（或 `不通过`）与一句话实测摘要；
+   - **① 本次测试的默认前提**：用自然中文列出实现与测试依赖的默认选择或环境前提（命令行可通过 `--assumption` 记录）；
+   - **② 实测项目与结果**：用简明中文表格展示各检查项/探针状态与现场日志/截图路径（配置了 `.loom/harness.json` 或具备本地服务入口时，优先用 `loom verify live` 自动完成启服务 → 正常/故障探针 → 抓产物 → 销毁进程树闭环）；
+   - **③ 覆盖范围与未测盲区**：列出已验证的 `REQ-xxx` / `REQ-xxx-Bnn`，并以 `- 未测盲区：...` 如实声明尚未覆盖的外部边界（命令行可通过 `--unverified` 记录），并将 `evidence-sha256`、`evidence-receipt` 等机器对账凭据统一收入文档底部的 `<details>` 折叠块中。
 8. 写入 `specs/<date+feature>/handoffs/verification.json`，摘要说明验证结论、证据命令、关键产物和剩余风险。
 
 如果当前工作流后续有代码审查，用 `loom verify run --cwd <候选工作区> --spec-dir <原规格绝对路径> --stage verification -- <验证命令>` 生成
