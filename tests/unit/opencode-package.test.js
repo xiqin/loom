@@ -36,7 +36,15 @@ function node(cwd, source) {
 beforeAll(() => {
   const result = spawn.sync(
     'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', directory],
+    [
+      'pack',
+      '--ignore-scripts',
+      '--json',
+      '--pack-destination',
+      directory,
+      '--cache',
+      join(directory, 'cache'),
+    ],
     { cwd: repository, encoding: 'utf8', windowsHide: true, timeout: 30000 }
   );
   expect(result.error ?? null, result.stderr).toBeNull();

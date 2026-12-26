@@ -435,7 +435,8 @@ describe('actual compact entry and reference distribution', () => {
   });
 
   it('includes all actual initialization templates in the real npm package manifest', () => {
-    const result = spawn.sync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+    const args = ['pack', '--dry-run', '--ignore-scripts', '--json', '--cache', directory()];
+    const result = spawn.sync('npm', args, {
       cwd: root,
       encoding: 'utf8',
       windowsHide: true,
