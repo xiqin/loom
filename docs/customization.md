@@ -171,6 +171,7 @@ selection_rules:
   - `models`：支持 `*` 通配的模型到档位（`light` / `standard` / `strong`）映射。
   - `dispatch`：按任务复杂度（`low` / `medium` / `high`）指定派发模型，支持纯字符串或 `{ model, reasoning_effort }` 对象（单独覆盖该复杂度的推理强度，优先于 `profiles.<tier>.reasoning_effort`）。
   - `profiles`：按档位配置 `prompt_variant`（`concise` / `full`，由 `config/implementer-prompt.schema.json` 单源生成）、`allowed_complexity`、失败升级阈值 `escalate_after_failures`、可选推理强度 `reasoning_effort`（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`），以及 `elastic_owns`（`strong` 默认 `true`，允许隔离 worktree 内跨文件微调并纳入审计，敏感红线路径仍阻断）和 `macro_packet`（`strong` 默认 `true`，放宽 `low`/`medium` 细碎拆步下限，保留公开接口/安全 `high` 与五节契约）。
+  - `review.dispatch` 按复杂度单独配置独立验收和审查目标。每个任务开工前读取[派发参数](model-policy-local.md)，目标或工具不可用、启动失败时由宿主接手并在报告中记录目标、实际身份与原因。
   - `review.require_different_model`：指定需异构审查的复杂度；已知同模型阻断，未知身份放行并显式标为 `model_independence: "unverified"`。
 - 原则三件套、运行态脚手架与无人值守巡检：
   - `.loom/rules/product.md`、`design.md`、`security.md`：由 `loom init-project` 自动生成，支持通过 `loom_get_context` 按节召回。

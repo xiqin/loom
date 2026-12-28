@@ -67,6 +67,8 @@ user-invocable: true
 
 构建/检查的长输出保存到 `specs/<date+feature>/evidence/verification.log`；报告只保留 command、exit code、相对路径和 SHA-256。这样可验证且不占用后续上下文 token。
 
+按 `task-states/TN.state.json` 的 `dispatch_history` 核对报告与最终用户回复。列出每个任务和角色的目标、实际模型及推理强度、执行方式与兜底原因，缺少回执时明确标记未知。模型异常不改变业务验证结论。
+
 报告模板见：
 
 - `assets/verify-report-template.md`

@@ -45,6 +45,20 @@ afterEach(() => {
 });
 
 describe('verification command execution', () => {
+  it.each(['executing', 'verification'])('includes host fallback in %s without changing evidence verdicts', async stage => {
+    const p = project();
+    mkdirSync(join(p.specDir, 'task-states'));
+    writeFileSync(join(p.specDir, 'task-states/T1.state.json'), JSON.stringify({
+      task_id: 'T1', status: 'done', dispatch_history: [{
+        role: 'implementer', outcome: 'host_fallback', target_model: 'coder', target_effort: 'high',
+        actual_model: null, actual_effort: null, reason: 'tool_unavailable',
+      }],
+    }));
+    const result = await run(p, 'console.log("verified")', { stage });
+    expect(report(result)).toContain('T1 | implementer | coder | high | 未知 | 未知 | 宿主兜底 | tool_unavailable');
+    expect(validateReportEvidence(p.specDir, report(result), { projectRoot: p.root }).ok).toBe(true);
+  });
+
   it('records actual stdout/stderr and validates a version-bound local receipt without .loom', async () => {
     const p = project();
     const result = await run(p, 'console.log("actual-out"); console.error("actual-err")');

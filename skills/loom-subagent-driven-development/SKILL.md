@@ -1,9 +1,9 @@
 ---
 name: loom-subagent-driven-development
 description: >
-  Execute confirmed tasks with review and verification checkpoints; use isolated subagents only for clear context or isolation benefits.
+  Execute approved tasks with per-task model dispatch, host fallback, review and verification.
   Use when: implementing an approved plan locally or through available, authorized isolated subagents.
-when_to_use: Execute an approved plan with evidence and review; choose isolation only when it has a concrete benefit.
+when_to_use: Implement an approved plan and record actual execution and review evidence.
 argument-hint: <spec_dir>
 user-invocable: true
 ---
@@ -12,9 +12,9 @@ user-invocable: true
 
 ## 触发条件
 
-默认主执行者保持需求上下文。没有本项目实测证据，不宣称 subagent 的固定成本倍数或成功率。
+主执行者保持需求上下文，开工前逐任务、逐角色解析派发配置。没有本项目实测证据，不宣称 subagent 的固定成本倍数或成功率。
 
-仅在实际可用且获授权的工具上，针对以下明确收益选择隔离模式：
+有目标模型时按下方派发流程执行。无目标时默认本地执行，可在工具可用且已获授权时按以下收益选择隔离模式。
 
 - 独立任务没有共享写入冲突，并行能降低实际等待。
 - 只读审查或高风险实验需要独立上下文；注明这不等于 OS 权限隔离。
@@ -55,7 +55,7 @@ user-invocable: true
 
 ## 核心机制
 
-默认由主 agent 完成实现、重构、行为测试和证据记录；审查从已批准需求和实际代码分别取证。选择隔离模式后才按下述子任务循环派发。自审与独立审查必须区分标注；若工作流明确要求独立或可信审查而当前无法提供，保持阻断，不降级为自填 PASS。
+主 agent 负责调度、交接和证据核对。串行任务也须逐项解析角色目标。审查从已批准需求和实际代码分别取证。自审与独立审查必须区分标注；若工作流明确要求独立或可信审查而当前无法提供，保持阻断，不降级为自填 PASS。
 
 每个 fresh subagent 都必须以 task handoff 作为跨会话边界：上游只传递必要 spec 片段、task、subagent-context 和相关 handoff，不把主会话的原始讨论、大段搜索输出或长日志整体塞入子会话。
 
@@ -68,11 +68,13 @@ user-invocable: true
 
 ## Codex 子任务派发
 
-仅在已获授权、通过现有门禁并选择隔离执行后使用。模型配置本身不授权创建子任务，不改变主会话或规划阶段的模型。
+通过现有开工门禁后，按以下顺序执行每个角色。模型配置不授予权限，不改变主会话或规划阶段的模型。
 
-1. 在项目根目录对每个 task 单独执行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer`。编码、修复用 `implementer`，独立黑盒验收和代码审查改用 `reviewer`。也可传 `spec_dir`、`task_id`、`role` 给 `loom_get_pipeline_context` 并读取 `dispatch`。每次重派都重新解析。
-2. 核对宿主支持目标模型和推理强度。把返回的 `spawn_agent` 对象逐字段传入 Codex 原生 `spawn_agent`，包括 `fork_turns: "none"` 以及返回的 `model`、`reasoning_effort`。补充唯一的 `task_name`，将 `message_prefix` 原样放在 `message` 第一行，换行后附上完整任务交接和约束。不能只把模型名写进提示词，也不能依赖钩子代填。缺省模型字段保持省略，继承宿主。
-3. 解析失败、宿主不支持目标或拒绝切换时，停止该次派发并报告原因。仅按宿主实际回执记录 `executed_by` 或 `reviewed_by`，身份未知时记录 `source: "unknown", model: null`。
+1. 写 `executing` 或改代码前，为当前 TN 单独调用 `loom_get_pipeline_context`，传 `spec_dir`、`task_id`、`role: "implementer"` 和 `detail: "dispatch"`。修复重派、独立验收、审查都要重新查询，后两者各用 `reviewer`。逐字段读取完整 `dispatch`，禁止截取响应前缀、跨任务复用或用 reviewer 代替 implementer。也可在项目根目录执行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer` 并解析完整 JSON。
+2. 有完整宿主能力清单时可传 `host_capabilities`。`action: "spawn_agent"` 且已授权时，即使串行、目标与主模型相同或未另选隔离，也必须实际调用派发工具。把返回的 `spawn_agent` 对象逐字段传入 Codex 原生 `spawn_agent`，包括 `fork_turns: "none"` 以及返回的 `model`、`reasoning_effort`。补充唯一的 `task_name`，将 `message_prefix` 原样放在 `message` 第一行，换行后附上完整任务交接和约束。不能只把模型名写进提示词，也不能依赖钩子代填。缺省模型字段保持省略，继承宿主。
+3. 拿到子任务 ID 后立即按下两步登记，再等待其工作结果，主会话不抢写。若 `action: "use_host"`、工具缺失、无法授权派发、模型或强度不支持、启动失败或拒绝切换，在已批准范围内立即用宿主模型接手。不要循环重派、消耗业务重试次数或因派发失败暂停。独立验收可用已授权的宿主默认模型独立会话，不带目标覆盖或原 `LOOM_TASK` 标记。启动结果不明时先排除并发写入，已启动任务的业务失败、超时、取消照原规则处理。路径、依赖、所有权、策略、审查与人工审批门禁仍须满足。
+4. 任务负责方通过 `loom_update_task_state` 写入当前 TN 的 `status`（实现用 `executing`，验收和审查用 `reviewing`）和 `dispatch_result`。示例为 `{"role":"implementer","outcome":"spawned","agent_id":"宿主返回的实际子任务 ID"}` 或 `{"role":"reviewer","outcome":"host_fallback","reason":"unsupported_model"}`。每次启动或兜底分别记一条，原因简短脱敏。无配置的常规宿主执行沿用原流程，不用补造兜底事件。若状态响应返回 `next_required_action`，先执行派发或兜底并补记，不能据状态认定已派发。
+5. 仅按宿主回执填顶层 `executed_by` 或 `reviewed_by`（如 `{"source":"host","model":"实际模型"}`），未知填 `{"source":"unknown","model":null}`。实际强度可核实时填 `dispatch_result.reasoning_effort`。禁止把目标冒充实际值。交接、测试报告和最终用户回复逐项披露任务、角色、目标与实际模型及强度、执行方式、兜底原因和未核实项。自审不作独立审查。
 
 ## 模型策略与升级梯度（可选用户配置）
 
@@ -82,7 +84,7 @@ user-invocable: true
    - 模型身份已知（`source: "host"` 或 `"declared"`）且其档位 `allowed_complexity` 不包含当前 task 复杂度 → **阻断派发**，提示用户升级模型或按互斥 `owns` 拆分任务（不可制造重叠 `owns`）。
    - 模型身份未知（宿主未提供且未显式声明，`source: "unknown"`）→ **放行并使用 agent 当前模型**，按 `model_policy.unmapped` 档位套用 `prompt_variant` 与重试阈值，并在 handoff/task-state 中记录 `source: "unknown", model: null`，禁止猜测或自报模型名。
 2. **指令变体与推理强度**：按当前档位的 `prompt_variant` 读取 `implementer-prompt.concise.md` 或 `implementer-prompt.md`；若配置了 `reasoning_effort`（优先级 `dispatch.<complexity>.reasoning_effort` > `profiles.<tier>.reasoning_effort`）且宿主支持按子任务传入推理强度，则一并透传。
-3. **失败升级梯度**：同一 task 连续被 `acceptance-tester` 或 `reviewer` 判 FAIL 的次数达到当前档位 `escalate_after_failures` 时，若存在更高档位（`light → standard → strong`），**升级到更高档位模型重做该 task**，而不是继续在弱模型上重试到熔断；若宿主无法切换模型或已处于最高档位，暂停并提示用户或进入下方熔断处理。
+3. **失败升级梯度**：同一 task 连续被 `acceptance-tester` 或 `reviewer` 判 FAIL 的次数达到当前档位 `escalate_after_failures` 时，若存在更高档位（`light → standard → strong`），**升级到更高档位模型重做该 task**，而不是继续在弱模型上重试到熔断；宿主无法切换时记录原因并用宿主继续修复，业务 FAIL 仍受熔断限制。
 4. **异构审查**：当 `model_policy.review.require_different_model` 包含当前 task 复杂度时，`reviewer` 模型须不同于 `implementer`（已知同模型则阻断，不降级为自审 PASS；身份未知时放行并显式标注 `model_independence: "unverified"`）。
 5. **强模型弹性 `owns`（`elastic_owns`）**：`strong` 档位默认开启 `elastic_owns: true`（`light` / `standard` 默认 `false`，可在 `model_policy.profiles.<tier>.elastic_owns` 显式覆盖）。启用后，允许在隔离 worktree 内进行合理的跨文件微调而无需因 `owns` 越界停机重批；但仍严格阻断 `.loom/policy.json` 敏感路径、`.env*`、`.loom/workflow.yaml` 及当前 spec 的冻结契约文件，所有越界文件均自动记录到 `elastic_expanded` 审计清单并在尾部审查中显式披露。
 
@@ -113,7 +115,7 @@ timeout_minutes: 60     # 单个隔离 subagent 的超时时间（分钟）
 loom tasks --spec-dir specs/<date+feature>
 ```
 
-输出告知哪些 task 无 owns 冲突及依赖；它只说明可并行，不证明应该并行。主线阻塞工作仍由当前 agent 处理。
+输出告知哪些 task 无 owns 冲突及依赖；它只说明可并行，不证明应该并行。主线工作也按当前角色目标执行。
 
 ## Handoff 协议（任务交接）
 
@@ -142,11 +144,11 @@ loom tasks --spec-dir specs/<date+feature>
 2. 读取 `specs/<date+feature>/requirements.json` 与 `specs/<date+feature>/traceability.json`，确认每个 task frontmatter 的 `behavior_ids` 已在账本中映射到该 task。
 3. 读取 `.loom/workflow.yaml` 的 `defaults`，获取 `max_retries` 和 `timeout_minutes`；当前 step 有 `config` 字段时以 step 级别为准。
 4. 读取 `.loom/contexts/subagent-context.md`，必要时读取 `specs/<date+feature>/spec.md` 相关章节。
-5. 仅在已选择隔离模式时，对每个 task 执行以下循环（`retry_count` 初始为 0）；本地执行也须满足相同的需求、审查与证据义务，不虚构派发动作：
+5. 对每个 task 执行以下循环（`retry_count` 初始为 0）；本地执行也须满足相同的需求、审查与证据义务，不虚构派发动作：
 
    ```
    LOOP:
-     每次 Codex 派发均执行上方“Codex 子任务派发”，按当前角色传参
+     每次实现、修复、验收、审查前均执行上方“Codex 子任务派发”，按当前角色传参并记录结果
      派发 implementer（首次实现 或 修复模式）
      
       若 subagent 超时（> timeout_minutes）：
@@ -166,10 +168,10 @@ loom tasks --spec-dir specs/<date+feature>
      
      若 acceptance-tester 或 reviewer FAIL：
        retry_count += 1
-       若已配置 model_policy 且达到当前档位 escalate_after_failures 且存在更高档位：
-         → 升级到更高档位模型重做当前 task（宿主无法切换时暂停提示用户）
-       否则若 retry_count > max_retries：
+       若 retry_count > max_retries：
          → 触发熔断（见"熔断处理"）
+       否则若已配置 model_policy 且达到当前档位 escalate_after_failures 且存在更高档位：
+         → 升级到更高档位模型重做当前 task（宿主无法切换时记录兜底，按原重试上限修复）
        否则：
          → 提取修复指令，派发 implementer（修复模式），回到 LOOP 顶部
    ```
@@ -273,7 +275,7 @@ planning 阶段只负责把 `requirements.json` 中的 REQ 与 behaviors 映射�
 <!-- loom:generate:model-selection -->
 ## 模型选择策略
 
-以下为未经本项目真实任务集校准的启发式候选，不承诺固定成本或成功率。实际选择须符合可用模型、预算、任务风险和后续评测结果，不按角色数强制分配模型：
+执行时按每个 task 和角色解析 model_policy。已授权且可用时必须派发配置的模型和推理强度，失败时由宿主兜底并报告。无目标时沿用宿主。以下启发式仅供规划参考，不覆盖配置，也不承诺成本或成功率。
 
 **机械实现任务**（隔离函数、1-2 个文件、Requirement ID 与验收映射完整、上下文无 UNKNOWN）：使用快速、便宜的模型。只有事实已落盘且不存在接口/安全判断时，才把任务视为机械实现
 

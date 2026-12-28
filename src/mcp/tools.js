@@ -99,7 +99,6 @@ function summarizePipelineContext(ctx, { handoffLimit = DEFAULT_HANDOFF_LIMIT } 
     constraints: ctx.constraints,
     forbidden_actions: ctx.forbidden_actions,
     tasks_summary: ctx.tasks_summary,
-    ...(ctx.dispatch && { dispatch: ctx.dispatch }),
     started_at: ctx.started_at,
     updated_at: ctx.updated_at,
     detail: 'summary'
@@ -176,14 +175,23 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'loom_get_pipeline_context',
     group: 'pipeline',
-    description: 'Get the current pipeline stage context for a spec: stage, skill, tasks, defaults. Use this to understand what to do next.',
+    description: 'Get pipeline context. Before each implementation, fix, acceptance and review, request detail=dispatch with task_id and role. Follow dispatch.action and record the outcome.',
     inputSchema: {
       type: 'object',
       properties: {
         spec_dir: { type: 'string', description: 'Path to spec directory (optional if attached)' },
         task_id: { type: 'string', description: 'Together with role, resolve spawn_agent arguments for this task' },
         role: { type: 'string', enum: ['implementer', 'reviewer'] },
-        detail: { type: 'string', enum: ['summary', 'full'], description: 'summary/default returns compact context; full returns all handoff summaries' },
+        detail: { type: 'string', enum: ['summary', 'full', 'dispatch'], description: 'dispatch returns only the requested task and role dispatch, without handoffs' },
+        host_capabilities: {
+          type: 'object', description: 'Optional known host limits. Omit unknown capabilities.',
+          properties: {
+            can_spawn: { type: 'boolean' },
+            models: { type: 'array', items: { type: 'object', required: ['model'], properties: {
+              model: { type: 'string' }, reasoning_efforts: { type: 'array', items: { type: 'string' } },
+            } } },
+          },
+        },
         handoff_limit: { type: 'number', description: 'Max handoff summaries in summary mode (default 5)' }
       }
     }
@@ -257,7 +265,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'loom_update_task_state',
     group: 'pipeline',
-    description: 'Update a single task state. Only the responsible subagent should call this.',
+    description: 'Responsible task owner only. For configured roles, use detail=dispatch first, then supply dispatch_result with executing (implementer) or reviewing (reviewer). A status change does not spawn an agent.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -265,6 +273,16 @@ export const TOOL_DEFINITIONS = [
         task_id: { type: 'string', description: 'Task ID (e.g. T1)' },
         status: { type: 'string', enum: ['pending', 'executing', 'reviewing', 'done', 'failed', 'blocked'] },
         blocker: { type: 'string', description: 'Blocker reason (when status is blocked)' },
+        dispatch_result: {
+          type: 'object', required: ['role', 'outcome'],
+          properties: {
+            role: { type: 'string', enum: ['implementer', 'reviewer'] },
+            outcome: { type: 'string', enum: ['spawned', 'host_fallback'] },
+            agent_id: { type: 'string', description: 'Required for spawned. Use the returned child ID.' },
+            reason: { type: 'string', description: 'Required for host_fallback. Use a short sanitized reason.' },
+            reasoning_effort: { type: 'string', description: 'Actual effort only if reported by the host.' },
+          },
+        },
         executed_by: { type: 'object', description: 'Optional executor model identity ({host, model, tier, source})' },
         reviewed_by: { type: 'object', description: 'Optional reviewer model identity ({host, model, tier, source})' }
       },
@@ -1073,14 +1091,12 @@ const TOOL_HANDLERS = {
 
   loom_get_pipeline_context({ args, specDir, projectRoot }) {
     if (!specDir) return { error: 'No spec_dir. Call loom_attach_spec first or pass spec_dir.' };
+    const dispatch = args.detail === 'dispatch' || args.task_id !== undefined || args.role !== undefined
+      ? resolveTaskDispatch(projectRoot, { ...args, spec_dir: specDir }) : null;
+    if (args.detail === 'dispatch') return { dispatch };
     const engine = new PipelineEngine(projectRoot, safeResolveSpecDir(projectRoot, specDir));
     const ctx = engine.getStageContext();
     if (!ctx) return { error: 'Pipeline not initialized' };
-    if (args.task_id !== undefined || args.role !== undefined) {
-      ctx.dispatch = resolveTaskDispatch(projectRoot, {
-        spec_dir: specDir, task_id: args.task_id, role: args.role,
-      });
-    }
     const currentStep = engine.getSteps().find(s => s.id === ctx.current_stage);
     ctx.constraints = {
       must_produce: currentStep?.outputs || [],
@@ -1088,12 +1104,15 @@ const TOOL_HANDLERS = {
       requires_files: currentStep?.requires || [],
     };
     ctx.forbidden_actions = [
+      ...(engine.workflow?.model_policy ? ['Do not start implementation, repair, acceptance or review without detail=dispatch for the current task_id and role. Record the spawn or host fallback via loom_update_task_state.'] : []),
       'Do not skip the current stage skill',
       'Do not advance without producing required outputs',
       'Do not start the next stage before compressing closed-stage raw context',
     ];
-    if (args.detail === 'full') return { ...ctx, detail: 'full' };
-    return summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit });
+    const context = args.detail === 'full'
+      ? { ...ctx, detail: 'full' }
+      : summarizePipelineContext(ctx, { handoffLimit: args.handoff_limit });
+    return dispatch ? { dispatch, ...context } : context;
   },
 
   async loom_select_pipeline({ args, specDir, projectRoot }) {
@@ -1130,14 +1149,14 @@ const TOOL_HANDLERS = {
       const store = new PipelineStateStore(abs, { projectRoot });
       const patch = { status: args.status };
       if (args.blocker) patch.blocker = args.blocker;
+      if (args.dispatch_result) patch.dispatch_result = args.dispatch_result;
       if (args.executed_by) patch.executed_by = args.executed_by;
       if (args.reviewed_by) patch.reviewed_by = args.reviewed_by;
       if (args.status === 'failed') {
         const current = store.readTask(args.task_id);
         if (current) patch.retry_count = (current.retry_count || 0) + 1;
       }
-      const state = store.updateTask(args.task_id, patch);
-      return { ok: true, task: state };
+      return { ok: true, ...store.updateTaskWithDispatch(args.task_id, patch) };
     });
   },
 

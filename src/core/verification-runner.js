@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { captureCodeSnapshot, resolveVerificationDirectory } from './code-snapshot.js';
+import { readDispatchTasks, renderDispatchReport } from './dispatch-report.js';
 import { buildReceipt, loadReceiptSigningKey, signReceipt, writeReceipt } from './receipts.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
@@ -244,7 +245,7 @@ export async function runVerification({
   writeFileSync(pendingReport, renderVerificationMarkdown({
     passed, command, args, exitCode: result.exitCode, logRelative, logHash, receiptRelative,
     snapshotSha: snapshot.sha256, snapshotStable, signingKey, assumptions, requirements, behaviors, unverified
-  }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  }) + renderDispatchReport(readDispatchTasks(spec)), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   renameSync(pendingReport, reportPath);
   return {
     ok: passed, verdict: receipt.verdict, exit_code: result.exitCode,

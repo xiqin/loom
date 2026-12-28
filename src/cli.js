@@ -105,6 +105,7 @@ program
   .option('--recover <stage>', 'Recover from failed to target stage')
   .option('--task <id>', 'Task ID (for task-state updates)')
   .option('--task-status <status>', 'Task status: pending|executing|reviewing|done|failed|blocked')
+  .option('--dispatch-result <json>', 'Task dispatch outcome with role, agent_id or fallback reason, and optional host-reported model and reasoning_effort')
   .option('--blocker <reason>', 'Blocker reason (with --task-status blocked)')
   .option('--context', 'Output stage context as JSON (for MCP / AI)')
   .option('--verdict', 'Read qa-report.md verdict: exit 0=PASS, 1=FAIL, 2=PARTIAL')

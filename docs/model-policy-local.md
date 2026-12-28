@@ -25,7 +25,7 @@ model_policy:
       high: { model: "gpt-6.3-astra", reasoning_effort: high }
 ```
 
-When the local file or `model_policy` is absent, the host model is used for implementation and review. A missing reviewer target also falls back to the host model. Same-model review is allowed unless `require_different_model` explicitly lists the task complexity.
+When neither the shared nor local policy specifies a target for the current role and complexity, use the host model. A missing reviewer target also falls back to the host model. Same-model review is allowed unless `require_different_model` explicitly lists the task complexity.
 
 Receipts should record the actual host-reported model and the policy scope. Personal model names must not be added to the tracked workflow.
 
@@ -40,8 +40,28 @@ loom tasks --spec-dir specs/demo --dispatch T1 --role implementer
 loom tasks --spec-dir specs/demo --dispatch T1 --role reviewer
 ```
 
-The MCP tool `loom_get_pipeline_context` returns the same `dispatch` object when given `spec_dir`, `task_id` and `role`. The task declaration determines complexity, defaulting to medium for legacy tasks. The existing dependency, ownership, tier and review independence checks still apply.
+Before writing `executing` or changing code, call `loom_get_pipeline_context` for that specific task. Repeat for each repair, acceptance pass and review. Even sequential tasks need separate requests. The task declaration determines complexity, defaulting to medium for legacy tasks. Dependency, ownership, tier, review independence and approval checks still apply.
 
-For an authorized isolated task, the skill passes the returned `spawn_agent` fields directly to Codex with a unique `task_name`. The first line of `message` is the exact `message_prefix`, followed by the handoff. Implementation and fixes use `implementer`. Independent acceptance and review use `reviewer`. Report unsupported targets instead of silently changing models.
+```json
+{"spec_dir":"specs/demo","task_id":"T1","role":"implementer","detail":"dispatch"}
+```
+
+Read the full `dispatch` object. This mode omits stage data. Summary and full mode also put it first when given a task and role. Optionally supply `host_capabilities` with `can_spawn` and an authoritative `models` array of objects with `model` and optional `reasoning_efforts`. Omit unknown limits. An empty list means none are supported.
+
+For an authorized task with `action: "spawn_agent"`, the skill must invoke the host tool, passing the returned `spawn_agent` fields directly to Codex with a unique `task_name`. The first line of `message` is the exact `message_prefix`, followed by the handoff. Implementation and fixes use `implementer`. Independent acceptance and review use `reviewer`. When the tool, target or effort is unavailable, the plan returns `action: "use_host"` with a reason. On this action or a rejected or failed launch, continue the approved work on the host without model overrides or the original marker. Do not loop or charge a business retry. If launch status is ambiguous, check for an active writer first. Respect cancellations and independent review requirements.
+
+Record each outcome through `loom_update_task_state`. Use `executing` for implementation and `reviewing` for acceptance and review. For example, after a failed launch with no reported identity, send
+
+```json
+{"spec_dir":"specs/demo","task_id":"T1","status":"executing","dispatch_result":{"role":"implementer","outcome":"host_fallback","reason":"spawn_failed"},"executed_by":{"source":"unknown","model":null}}
+```
+
+For a confirmed launch, set `outcome` to `spawned` and include the returned `agent_id`. Supply host-reported identity in `executed_by` or `reviewed_by` with `source: "host"`. Include `dispatch_result.reasoning_effort` only when observed. A CLI-only caller can run
+
+```sh
+loom run --spec-dir specs/demo --task T1 --task-status executing --dispatch-result '{"role":"implementer","outcome":"host_fallback","reason":"tool_unavailable"}'
+```
+
+The CLI accepts the observed `model` inside this JSON. Keep reasons short and free of secrets. The task's `dispatch_history` feeds progress, verification reports and the default final Markdown evidence. A missing outcome for a configured role produces an unverified entry and a prompt to dispatch or record fallback. A status write never launches a child or proves which model ran. Include all task and role outcomes, targets, actual models and efforts, unknowns and fallback reasons in the final reply.
 
 The optional [Codex PreToolUse hook](https://developers.openai.com/codex/hooks/) rechecks marked requests immediately before spawning. It preserves the handoff, enforces the configured model and effort, and uses `fork_turns: "none"` for overrides. Unmarked calls and absent targets pass through unchanged. Direct arguments work without a trusted hook. Neither path changes the parent session, planning model, or authorization to delegate.

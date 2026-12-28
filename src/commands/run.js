@@ -56,12 +56,18 @@ function printVerdictReport(absSpecDir, verdictFile) {
 
 function applyTaskStatusUpdate(engine, cwd, absSpecDir, options) {
   const patch = { status: options.taskStatus };
+  if (options.dispatchResult) {
+    const { model, ...result } = JSON.parse(options.dispatchResult);
+    patch.dispatch_result = result;
+    if (model) patch[result.role === 'implementer' ? 'executed_by' : 'reviewed_by'] = { model, source: 'host' };
+  }
   if (options.blocker) patch.blocker = options.blocker;
   if (options.taskStatus === 'failed') {
     const current = engine.store.readTask(options.task);
     if (current) patch.retry_count = (current.retry_count || 0) + 1;
   }
-  const state = engine.store.updateTask(options.task, patch);
+  const { task: state, ...guidance } = engine.store.updateTaskWithDispatch(options.task, patch);
+  if (Object.keys(guidance).length) console.log(JSON.stringify(guidance));
   if (options.taskStatus === 'failed' || options.taskStatus === 'blocked') {
     try {
       captureCorrectionMemory({

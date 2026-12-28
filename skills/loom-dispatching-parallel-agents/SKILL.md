@@ -60,7 +60,7 @@ user-invocable: true
 派发 Task 2 subagent ──→ ┘
 ```
 
-在 Codex 中按 `loom-subagent-driven-development` 的“Codex 子任务派发”执行。获授权后逐个运行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer`，审查和独立验收改用 `reviewer`。将每个结果的 `spawn_agent` 参数直接传入同名原生工具，`message` 第一行使用各自的 `message_prefix`，随后附完整交接。解析失败或模型不可用时报告并停止对应派发。
+在 Codex 中按 `loom-subagent-driven-development` 的“Codex 子任务派发”执行。获授权后逐个运行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer`，审查和独立验收改用 `reviewer`。将每个结果的 `spawn_agent` 参数直接传入同名原生工具，`message` 第一行使用各自的 `message_prefix`，随后附完整交接。模型、强度或工具不可用、启动失败时由宿主接手，必要时转串行。逐项记录 `dispatch_result`、原因和实际身份，避免与仍在运行的任务重复写入。
 
 ## 并行派发模板
 

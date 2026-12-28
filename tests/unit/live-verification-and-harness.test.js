@@ -174,6 +174,23 @@ console.log('captured artifact ok');
         2
       )
     );
+    mkdirSync(join(specDir, 'task-states'));
+    writeFileSync(
+      join(specDir, 'task-states/T1.state.json'),
+      JSON.stringify({
+        task_id: 'T1',
+        status: 'done',
+        dispatch_history: [
+          {
+            role: 'reviewer',
+            outcome: 'host_fallback',
+            target_model: 'critic',
+            actual_model: 'parent',
+            reason: 'spawn_failed',
+          },
+        ],
+      })
+    );
     initGitRepo(root);
 
     const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
@@ -205,6 +222,9 @@ console.log('captured artifact ok');
 
     // Three-part Chinese human-friendly report sections + collapsed machine receipt exist
     const reportMd = readFileSync(result.report_path, 'utf8');
+    expect(reportMd).toContain(
+      'T1 | reviewer | critic | 未知 | parent | 未知 | 宿主兜底 | spawn_failed'
+    );
     expect(reportMd).toContain('# 自动验真报告（运行态实测）');
     expect(reportMd).toContain('> **结论：通过**');
     expect(reportMd).toContain('## 1. 本次测试的默认前提');

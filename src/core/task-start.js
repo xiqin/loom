@@ -10,7 +10,7 @@ import {
 
 const RELEASED_TASK_STATUSES = new Set(['pending', 'done', 'failed', 'blocked']);
 
-function readDeclarations(specDir) {
+export function readTaskDeclarations(specDir) {
   try {
     lstatSync(join(specDir, 'tasks'));
   } catch (error) {
@@ -113,7 +113,7 @@ function assertDeclaredTaskReady(specDir, task, tasks, dependencies) {
 
 /** Read-only admission check; callers serialize this check and the subsequent write. */
 export function assertTaskStartReady(specDir, taskId) {
-  const tasks = readDeclarations(specDir);
+  const tasks = readTaskDeclarations(specDir);
   if (tasks.length === 0) return;
   const canonicalId = normalizeTaskId(taskId);
   if (taskId !== canonicalId) {
@@ -128,7 +128,7 @@ export function assertTaskStartReady(specDir, taskId) {
 
 /** List pending work alongside known, locally blocked tasks without taking ownership. */
 export function findReadyTaskIds(specDir, blockedTaskIds) {
-  const tasks = readDeclarations(specDir);
+  const tasks = readTaskDeclarations(specDir);
   const { taskById, dependencies } = validateTaskGraph(tasks);
   // Legacy and mixed states cannot establish that the blocker is local to the graph.
   for (const id of blockedTaskIds) {

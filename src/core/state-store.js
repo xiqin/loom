@@ -14,6 +14,8 @@ import { randomBytes } from 'node:crypto';
 import { compareFingerprints, fingerprintDeclaredPaths } from './fingerprints.js';
 import { validateRequirementIntent } from './requirement-intent.js';
 import { assertTaskStartReady } from './task-start.js';
+import { recordTaskDispatch } from './task-dispatch.js';
+import { renderDispatchReport } from './dispatch-report.js';
 import { normalizeModelIdentity } from './model-identity.js';
 
 // ── 常量 ───────────────────────────────────────────────────────────────────
@@ -283,6 +285,10 @@ export class PipelineStateStore {
 
   /** 更新 task 状态（只有该 task 的负责方调用）*/
   updateTask(taskId, patch) {
+    return this.updateTaskWithDispatch(taskId, patch).task;
+  }
+
+  updateTaskWithDispatch(taskId, patch) {
     assertValidTaskId(taskId);
     assertValidTaskStatus(patch?.status);
     const normalizedPatch = { ...patch };
@@ -292,14 +298,18 @@ export class PipelineStateStore {
     if (Object.hasOwn(normalizedPatch, 'reviewed_by') && normalizedPatch.reviewed_by !== undefined) {
       normalizedPatch.reviewed_by = normalizeModelIdentity(normalizedPatch.reviewed_by, 'reviewed_by');
     }
-    if (normalizedPatch?.status === 'executing') assertTaskStartReady(this.specDir, taskId);
+    const task = patch.status === 'executing' ? assertTaskStartReady(this.specDir, taskId) : null;
+    const current = this.readTask(taskId);
+    const guidance = recordTaskDispatch({
+      root: this.projectRoot, dir: this.specDir, id: taskId, task, state: current, patch: normalizedPatch,
+    });
     mkdirSync(this.taskStatesDir, { recursive: true });
     const path = join(this.taskStatesDir, `${taskId}.state.json`);
-    const state = readJSON(path, null) || this.initTask(taskId);
+    const state = current || this.initTask(taskId);
     Object.assign(state, normalizedPatch, { updated_at: now() });
     writeJSON(path, state);
     this._rebuildProgress();
-    return state;
+    return { ...guidance, task: state };
   }
 
   /** 读取所有 task 状态 */
@@ -539,7 +549,7 @@ export class PipelineStateStore {
       lines.push('');
     }
 
-    return lines.join('\n');
+    return lines.join('\n') + renderDispatchReport(tasks);
   }
 
   _buildHandoffBlock(handoffs) {

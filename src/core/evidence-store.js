@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { resolveTrackedPath, sha256File } from './fingerprints.js';
 import { collectModelMetrics } from './model-metrics.js';
+import { readDispatchTasks, renderDispatchReport } from './dispatch-report.js';
 
 const RISK_ORDER = { low: 0, medium: 1, high: 2 };
 const HOOK_PREFIX = 'hook:';
@@ -99,9 +100,12 @@ export class EvidenceStore {
     const evidence = this.list(options);
     const anchors = collectTraceabilityAnchors(this.root, evidence, options.specDir);
     if (format === 'markdown' || format === 'md') {
-      return options.humanFriendly
+      const report = options.humanFriendly
         ? renderChinesePrMarkdownReport(summary, evidence, anchors)
         : renderMarkdownReport(summary, evidence, anchors);
+      return options.specDir && anchors.length
+        ? report + renderDispatchReport(readDispatchTasks(resolve(this.root, options.specDir)))
+        : report;
     }
     if (format === 'html') return renderHtmlReport(summary, evidence, anchors);
     return JSON.stringify({ summary, evidence, ...(anchors.length ? { traceability_anchors: anchors } : {}) }, null, 2) + '\n';

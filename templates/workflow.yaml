@@ -58,10 +58,12 @@ defaults:
 #       elastic_owns: true       # 默认 true：强模型允许隔离 worktree 内跨文件微调，越界纳入审计而非停机重批（红线路径仍阻断）
 #       macro_packet: true       # 默认 true：强模型允许按完整功能域宏任务拆解（放宽 low/medium 细碎拆步下限，保留五节契约与冻结预期）
 #   review:
+#     dispatch:                   # 独立验收和审查单独指定目标，缺省沿用宿主
+#       high: { model: "<review-model>", reasoning_effort: high }  # 需先在 models 注册
 #     require_different_model: [medium, high]   # 中高复杂度要求 reviewer ≠ implementer 模型（未知身份时放行并标 unverified）
 
 # Model policy is optional. Keep personal model names in the ignored .loom/model-policy.local.yaml file.
-# When no personal policy is present, Loom uses the host model for implementation and review.
+# Resolve each task and role separately. Use the host when no target is configured or launch fails, and report fallbacks.
 reporting:
   on_complete:
     enabled: true
@@ -136,7 +138,7 @@ pipelines:
         gate_verdict: test-report.md
         evidence_required: true
         validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
-        description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
+        description: "逐任务按角色配置派发，失败由宿主接手并报告，完成编码、重构与行为验证"
 
       - id: converge
         skill: loom-converge
@@ -518,7 +520,7 @@ step_catalog:
     gate_verdict: test-report.md
     evidence_required: true
     validators: [task-state-closure, requirement-task-closure, frozen-expectations-pass]
-    description: "主执行者编码、重构与行为验证；按具体收益选择隔离"
+    description: "逐任务按角色配置派发，失败由宿主接手并报告，完成编码、重构与行为验证"
     mandatory: true
 
   converge:

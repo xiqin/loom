@@ -27,6 +27,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { captureCodeSnapshot, resolveVerificationDirectory } from './code-snapshot.js';
+import { readDispatchTasks, renderDispatchReport } from './dispatch-report.js';
 import { buildReceipt, loadReceiptSigningKey, signReceipt, writeReceipt } from './receipts.js';
 import { loadHarnessConfig, validateHarnessConfig } from './harness-diagnostics.js';
 
@@ -612,7 +613,7 @@ function writeLiveEvidenceAndReport(ctx) {
       behaviors,
       allUnverified,
       signingKey,
-    }),
+    }) + renderDispatchReport(readDispatchTasks(spec)),
     { encoding: 'utf8', flag: 'wx', mode: 0o600 }
   );
   renameSync(pendingReport, reportPath);

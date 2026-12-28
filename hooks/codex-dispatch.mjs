@@ -6,8 +6,9 @@ function preToolUse({ hook_event_name, tool_name, tool_input, cwd }) {
   const message = tool_input?.message;
   if (typeof message !== 'string' || !message.startsWith(DISPATCH_MARKER)) return {};
 
-  const marker = JSON.parse(message.split(/\r?\n/, 1)[0].slice(DISPATCH_MARKER.length));
-  const dispatch = resolveTaskDispatch(cwd || process.cwd(), marker);
+  // The message identifies work. It cannot declare host capabilities to bypass policy.
+  const { spec_dir, task_id, role } = JSON.parse(message.split(/\r?\n/, 1)[0].slice(DISPATCH_MARKER.length));
+  const dispatch = resolveTaskDispatch(cwd || process.cwd(), { spec_dir, task_id, role });
   if (dispatch.fallback_current_model) return {};
 
   // Codex replaces the entire arguments object. Preserve the handoff and other tool options.
