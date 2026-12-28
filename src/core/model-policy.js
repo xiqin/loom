@@ -225,17 +225,17 @@ function validateProfiles(profiles, errors) {
   );
 }
 
-function validateDispatch(dispatch, models, profiles, errors, warnings) {
+function validateDispatch(dispatch, models, profiles, errors, warnings, label = 'model_policy.dispatch') {
   if (dispatch === undefined) return { dispatch: {}, dispatchTargets: {} };
   if (!isPlainObject(dispatch)) {
-    errors.push('model_policy.dispatch must be an object');
+    errors.push(`${label} must be an object`);
     return { dispatch: {}, dispatchTargets: {} };
   }
   const normalized = {};
   const dispatchTargets = {};
   for (const [level, rawTarget] of Object.entries(dispatch)) {
     if (!TASK_COMPLEXITY_LEVELS.includes(level)) {
-      errors.push(`model_policy.dispatch has unsupported complexity "${level}"`);
+      errors.push(`${label} has unsupported complexity "${level}"`);
       continue;
     }
 
@@ -244,7 +244,7 @@ function validateDispatch(dispatch, models, profiles, errors, warnings) {
     if (typeof rawTarget === 'string') {
       if (!rawTarget.trim()) {
         errors.push(
-          `model_policy.dispatch.${level} must be a nonempty string or { model, reasoning_effort? } object`
+          `${label}.${level} must be a nonempty string or { model, reasoning_effort? } object`
         );
         continue;
       }
@@ -252,18 +252,18 @@ function validateDispatch(dispatch, models, profiles, errors, warnings) {
     } else if (isPlainObject(rawTarget)) {
       for (const key of Object.keys(rawTarget)) {
         if (key !== 'model' && key !== 'reasoning_effort') {
-          errors.push(`model_policy.dispatch.${level} has unsupported field "${key}"`);
+          errors.push(`${label}.${level} has unsupported field "${key}"`);
         }
       }
       if (typeof rawTarget.model !== 'string' || !rawTarget.model.trim()) {
-        errors.push(`model_policy.dispatch.${level}.model must be a nonempty string`);
+        errors.push(`${label}.${level}.model must be a nonempty string`);
         continue;
       }
       modelId = rawTarget.model.trim();
       if (rawTarget.reasoning_effort !== undefined) {
         if (!REASONING_EFFORT_LEVELS.includes(rawTarget.reasoning_effort)) {
           errors.push(
-            `model_policy.dispatch.${level}.reasoning_effort must be one of: ${REASONING_EFFORT_LEVELS.join(', ')}`
+            `${label}.${level}.reasoning_effort must be one of: ${REASONING_EFFORT_LEVELS.join(', ')}`
           );
           continue;
         }
@@ -271,7 +271,7 @@ function validateDispatch(dispatch, models, profiles, errors, warnings) {
       }
     } else {
       errors.push(
-        `model_policy.dispatch.${level} must be a nonempty string or { model, reasoning_effort? } object`
+        `${label}.${level} must be a nonempty string or { model, reasoning_effort? } object`
       );
       continue;
     }
@@ -279,13 +279,13 @@ function validateDispatch(dispatch, models, profiles, errors, warnings) {
     const matched = models.find((entry) => matchModelPattern(entry.match, modelId));
     if (!matched) {
       errors.push(
-        `model_policy.dispatch.${level} model "${modelId}" is not registered in model_policy.models`
+        `${label}.${level} model "${modelId}" is not registered in model_policy.models`
       );
       continue;
     }
     if (!profiles[matched.tier].allowed_complexity.includes(level)) {
       warnings.push(
-        `model_policy.dispatch.${level} maps to "${modelId}" (tier "${matched.tier}"), whose allowed_complexity does not include "${level}"`
+        `${label}.${level} maps to "${modelId}" (tier "${matched.tier}"), whose allowed_complexity does not include "${level}"`
       );
     }
     normalized[level] = modelId;
@@ -298,19 +298,33 @@ function validateDispatch(dispatch, models, profiles, errors, warnings) {
   return { dispatch: normalized, dispatchTargets };
 }
 
-function validateReviewPolicy(review, errors) {
-  if (review === undefined) return { require_different_model: [] };
+function validateReviewPolicy(review, models, profiles, errors, warnings) {
+  if (review === undefined) return { require_different_model: [], dispatch: {}, dispatchTargets: {} };
   if (!isPlainObject(review)) {
     errors.push('model_policy.review must be an object');
-    return { require_different_model: [] };
+    return { require_different_model: [], dispatch: {}, dispatchTargets: {} };
   }
   for (const key of Object.keys(review)) {
-    if (key !== 'require_different_model') {
+    if (key !== 'require_different_model' && key !== 'dispatch') {
       errors.push(`model_policy.review has unsupported field "${key}"`);
     }
   }
   const req = review.require_different_model;
-  if (req === undefined) return { require_different_model: [] };
+  const reviewDispatch = validateDispatch(
+    review.dispatch,
+    models,
+    profiles,
+    errors,
+    warnings,
+    'model_policy.review.dispatch'
+  );
+  if (req === undefined) {
+    return {
+      require_different_model: [],
+      dispatch: reviewDispatch.dispatch,
+      dispatchTargets: reviewDispatch.dispatchTargets,
+    };
+  }
   if (
     !Array.isArray(req) ||
     req.some((level) => !TASK_COMPLEXITY_LEVELS.includes(level)) ||
@@ -319,9 +333,17 @@ function validateReviewPolicy(review, errors) {
     errors.push(
       `model_policy.review.require_different_model must be a unique subset of ${TASK_COMPLEXITY_LEVELS.join(', ')}`
     );
-    return { require_different_model: [] };
+    return {
+      require_different_model: [],
+      dispatch: reviewDispatch.dispatch,
+      dispatchTargets: reviewDispatch.dispatchTargets,
+    };
   }
-  return { require_different_model: [...req] };
+  return {
+    require_different_model: [...req],
+    dispatch: reviewDispatch.dispatch,
+    dispatchTargets: reviewDispatch.dispatchTargets,
+  };
 }
 
 export function validateModelPolicy(policy) {
@@ -356,7 +378,7 @@ export function validateModelPolicy(policy) {
     errors,
     warnings
   );
-  const review = validateReviewPolicy(policy.review, errors);
+  const review = validateReviewPolicy(policy.review, models, profiles, errors, warnings);
 
   let normalized = null;
   if (errors.length === 0) {
@@ -366,7 +388,11 @@ export function validateModelPolicy(policy) {
       dispatch,
       dispatch_targets: dispatchTargets,
       profiles,
-      review,
+      review: {
+        require_different_model: review.require_different_model,
+        dispatch: review.dispatch,
+        dispatch_targets: review.dispatchTargets,
+      },
     };
     NORMALIZED_POLICIES.add(normalized);
   }
@@ -483,6 +509,94 @@ export function resolveDispatchTarget(policy, complexity) {
     prompt_variant: fallbackProfile.prompt_variant,
     reasoning_effort: fallbackProfile.reasoning_effort ?? null,
     reasoning_effort_source: fallbackProfile.reasoning_effort ? 'profile' : 'default',
+  };
+}
+
+/** Resolve an explicitly configured reviewer target. Missing reviewer dispatch uses the host model. */
+export function resolveReviewDispatchTarget(policy, complexity) {
+  if (!TASK_COMPLEXITY_LEVELS.includes(complexity)) {
+    throw new Error(`Invalid task complexity: ${String(complexity)}`);
+  }
+  if (!policy) {
+    return {
+      configured: false,
+      complexity,
+      model: null,
+      tier: null,
+      prompt_variant: 'full',
+      reasoning_effort: null,
+      reasoning_effort_source: 'default',
+      fallback_current_model: true,
+    };
+  }
+  const norm = ensureNormalizedPolicy(policy);
+  const target = norm.review?.dispatch_targets?.[complexity];
+  if (!target) {
+    return {
+      configured: false,
+      complexity,
+      model: null,
+      tier: null,
+      prompt_variant: 'full',
+      reasoning_effort: null,
+      reasoning_effort_source: 'default',
+      fallback_current_model: true,
+    };
+  }
+  const profile = norm.profiles[target.tier];
+  const effort = target.reasoning_effort ?? profile.reasoning_effort ?? null;
+  return {
+    configured: true,
+    complexity,
+    model: target.model,
+    tier: target.tier,
+    prompt_variant: profile.prompt_variant,
+    reasoning_effort: effort,
+    reasoning_effort_source: target.reasoning_effort
+      ? 'review.dispatch'
+      : profile.reasoning_effort
+        ? 'profile'
+        : 'default',
+    fallback_current_model: false,
+  };
+}
+
+/** Resolve a role target and replace an absent configured model with the host model. */
+export function resolveEffectiveDispatchTarget(
+  policy,
+  { role = 'implementer', complexity, hostModelIdentity } = {}
+) {
+  if (role !== 'implementer' && role !== 'reviewer') {
+    throw new Error(`Invalid dispatch role: ${role}`);
+  }
+  const selected = role === 'reviewer'
+    ? resolveReviewDispatchTarget(policy, complexity)
+    : resolveDispatchTarget(policy, complexity);
+  if (selected.model || !policy) {
+    return {
+      ...selected,
+      configured_model: selected.model,
+      model_source: selected.model ? 'policy' : (hostModelIdentity?.source || 'unknown'),
+      model: selected.model || hostModelIdentity?.model || null,
+      fallback_current_model: !selected.model,
+    };
+  }
+
+  const norm = ensureNormalizedPolicy(policy);
+  const host = resolveModelTier(norm, hostModelIdentity);
+  const hostProfile = host.profile;
+  const hostEffort = hostProfile?.reasoning_effort ?? null;
+  return {
+    ...selected,
+    configured: false,
+    model: host.model,
+    configured_model: null,
+    tier: host.tier,
+    prompt_variant: host.prompt_variant,
+    reasoning_effort: hostEffort ?? selected.reasoning_effort ?? null,
+    reasoning_effort_source: hostEffort ? 'host-profile' : 'default',
+    model_source: host.source,
+    fallback_current_model: true,
   };
 }
 

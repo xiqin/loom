@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/xiqin/loom/config/model-policy.schema.json",
   "title": "loom User-Configured Model Policy",
-  "description": "Optional user-configured model-to-tier mapping, dispatch rules, escalation thresholds, and heterogeneous review settings for .loom/workflow.yaml.",
+  "description": "Optional user-configured model-to-tier mapping, stage and role dispatch rules, and heterogeneous review settings for a Loom workflow or local model policy.",
   "version": 1,
   "type": "object",
   "required": ["unmapped"],
@@ -51,6 +51,15 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "enum": ["low", "medium", "high"] }
+        },
+        "dispatch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "low": { "$ref": "#/definitions/dispatchTarget" },
+            "medium": { "$ref": "#/definitions/dispatchTarget" },
+            "high": { "$ref": "#/definitions/dispatchTarget" }
+          }
         }
       }
     }

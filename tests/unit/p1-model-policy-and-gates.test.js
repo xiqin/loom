@@ -21,6 +21,8 @@ import {
   matchModelPattern,
   REASONING_EFFORT_LEVELS,
   resolveDispatchTarget,
+  resolveEffectiveDispatchTarget,
+  resolveReviewDispatchTarget,
   resolveModelTier,
   validateModelPolicy,
 } from '../../src/core/model-policy.js';
@@ -310,6 +312,79 @@ describe('P1: user-configured model_policy schema, resolution, dispatch, and esc
     expect(badDispatchRes.ok).toBe(false);
     expect(badDispatchRes.errors.join(' ')).toContain('reasoning_effort');
   });
+
+  it('supports an explicit reviewer dispatch and allows same-model review by default', () => {
+    const policy = {
+      ...SAMPLE_POLICY,
+      review: {
+        require_different_model: [],
+        dispatch: {
+          medium: { model: 'std-main', reasoning_effort: 'high' },
+          high: { model: 'pro-max', reasoning_effort: 'xhigh' },
+        },
+      },
+    };
+    const schema = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'config/model-policy.schema.json'), 'utf8')
+    );
+    const ajv = new Ajv({ allErrors: true, strict: true });
+    ajv.addKeyword('version');
+    expect(ajv.compile(schema)(policy)).toBe(true);
+
+    const normalized = validateModelPolicy(policy).normalized;
+    expect(resolveReviewDispatchTarget(normalized, 'medium')).toMatchObject({
+      configured: true,
+      model: 'std-main',
+      reasoning_effort: 'high',
+    });
+    expect(resolveReviewDispatchTarget(normalized, 'low')).toMatchObject({
+      configured: false,
+      model: null,
+      fallback_current_model: true,
+    });
+    expect(evaluateReviewIndependence(normalized, {
+      complexity: 'medium',
+      executedBy: { model: 'std-main', source: 'host' },
+      reviewedBy: { model: 'std-main', source: 'host' },
+    })).toMatchObject({ ok: true, model_independence: 'same_model' });
+  });
+
+  it('falls back to the host model when no role target is configured', () => {
+    const policy = validateModelPolicy({
+      unmapped: 'standard',
+      models: [
+        { match: 'gpt-6.2-sol*', tier: 'standard' },
+        { match: 'gpt-6.3-astra*', tier: 'strong' },
+      ],
+      profiles: {
+        standard: { reasoning_effort: 'high' },
+        strong: { reasoning_effort: 'xhigh' },
+      },
+      review: { require_different_model: [] },
+    }).normalized;
+
+    expect(resolveEffectiveDispatchTarget(policy, {
+      complexity: 'high',
+      hostModelIdentity: { model: 'gpt-6.3-astra', source: 'host' },
+    })).toMatchObject({
+      configured: false,
+      model: 'gpt-6.3-astra',
+      model_source: 'host',
+      tier: 'strong',
+      reasoning_effort: 'xhigh',
+      fallback_current_model: true,
+    });
+    expect(resolveEffectiveDispatchTarget(undefined, {
+      role: 'reviewer',
+      complexity: 'medium',
+      hostModelIdentity: { model: 'gpt-6.2-sol', source: 'host' },
+    })).toMatchObject({
+      model: 'gpt-6.2-sol',
+      model_source: 'host',
+      fallback_current_model: true,
+    });
+  });
+
 });
 
 describe('P1: heterogeneous review independence and doctor model_policy diagnostics', () => {

@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { resolvePipelineDir } from '../core/spec-dir.js';
+import { resolveTaskDispatch } from '../core/task-dispatch.js';
 import {
   parseTaskFrontmatter, normalizeTaskId, detectConflicts, buildBatches
 } from '../core/task-scheduler.js';
@@ -57,6 +58,14 @@ export default async function tasksCommand(options) {
     return;
   }
   try {
+    if (options.dispatch || options.role) {
+      if (validateOnly) throw new Error('--validate cannot be combined with --dispatch');
+      const dispatch = resolveTaskDispatch(cwd, {
+        spec_dir: specDir, task_id: options.dispatch, role: options.role,
+      });
+      console.log(JSON.stringify(dispatch, null, 2));
+      return;
+    }
     specDir = resolvePipelineDir(cwd, specDir);
   } catch (err) {
     console.error(`\n  ✗ ${err.message}\n`);
@@ -110,6 +119,10 @@ export default async function tasksCommand(options) {
     return;
   }
 
+  printSchedule(specDir, tasks, batches, allConflicts);
+}
+
+function printSchedule(specDir, tasks, batches, allConflicts) {
   console.log(`\n  loom tasks — Task Schedule for ${basename(specDir)}\n`);
   console.log(`  Tasks found: ${tasks.length}`);
   if (allConflicts.length > 0) {

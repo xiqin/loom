@@ -66,9 +66,17 @@ user-invocable: true
 - `combined-reviewer-prompt.md`
 - `test-reporter-prompt.md`
 
+## Codex 子任务派发
+
+仅在已获授权、通过现有门禁并选择隔离执行后使用。模型配置本身不授权创建子任务，不改变主会话或规划阶段的模型。
+
+1. 在项目根目录对每个 task 单独执行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer`。编码、修复用 `implementer`，独立黑盒验收和代码审查改用 `reviewer`。也可传 `spec_dir`、`task_id`、`role` 给 `loom_get_pipeline_context` 并读取 `dispatch`。每次重派都重新解析。
+2. 核对宿主支持目标模型和推理强度。把返回的 `spawn_agent` 对象逐字段传入 Codex 原生 `spawn_agent`，包括 `fork_turns: "none"` 以及返回的 `model`、`reasoning_effort`。补充唯一的 `task_name`，将 `message_prefix` 原样放在 `message` 第一行，换行后附上完整任务交接和约束。不能只把模型名写进提示词，也不能依赖钩子代填。缺省模型字段保持省略，继承宿主。
+3. 解析失败、宿主不支持目标或拒绝切换时，停止该次派发并报告原因。仅按宿主实际回执记录 `executed_by` 或 `reviewed_by`，身份未知时记录 `source: "unknown", model: null`。
+
 ## 模型策略与升级梯度（可选用户配置）
 
-若 `.loom/workflow.yaml` 配置了 `model_policy`（未配置时此段不生效，保持现有默认行为）：
+若 `.loom/workflow.yaml` 或被忽略的 `.loom/model-policy.local.yaml` 配置了 `model_policy`（两者均未配置时使用宿主模型）：
 
 1. **派发前档位检查**：
    - 模型身份已知（`source: "host"` 或 `"declared"`）且其档位 `allowed_complexity` 不包含当前 task 复杂度 → **阻断派发**，提示用户升级模型或按互斥 `owns` 拆分任务（不可制造重叠 `owns`）。
@@ -138,6 +146,7 @@ loom tasks --spec-dir specs/<date+feature>
 
    ```
    LOOP:
+     每次 Codex 派发均执行上方“Codex 子任务派发”，按当前角色传参
      派发 implementer（首次实现 或 修复模式）
      
       若 subagent 超时（> timeout_minutes）：

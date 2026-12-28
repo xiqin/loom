@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { getAdapterContract, TOOL_IDS } from '../generated/tooling.js';
 import { validateModelPolicy } from './model-policy.js';
@@ -27,6 +27,43 @@ const VALIDATOR_STAGES = {
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeObjects(base, override) {
+  const merged = isObject(base) ? { ...base } : {};
+  if (!isObject(override)) return merged;
+  for (const [key, value] of Object.entries(override)) {
+    if (isObject(value) && isObject(merged[key])) {
+      merged[key] = mergeObjects(merged[key], value);
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function loadLocalModelPolicy(projectRoot, modelPolicyPath) {
+  if (!modelPolicyPath) return undefined;
+  const path = isAbsolute(modelPolicyPath)
+    ? modelPolicyPath
+    : resolve(projectRoot, modelPolicyPath);
+  if (!existsSync(path)) return undefined;
+  let parsed;
+  try {
+    parsed = yaml.load(readFileSync(path, 'utf8'));
+  } catch (error) {
+    const detail = error.mark ? ` (line ${error.mark.line + 1})` : '';
+    throw new Error(`YAML syntax error in ${path}${detail}: ${error.reason || error.message}`, { cause: error });
+  }
+  if (!isObject(parsed) || !isObject(parsed.model_policy)) {
+    throw new Error(`Local model policy must contain a model_policy object: ${path}`);
+  }
+  for (const key of Object.keys(parsed)) {
+    if (key !== 'model_policy') {
+      throw new Error(`Local model policy has unsupported top-level field "${key}": ${path}`);
+    }
+  }
+  return parsed.model_policy;
 }
 
 function stringArray(value, label, { nonempty = false } = {}) {
@@ -209,6 +246,16 @@ export function loadWorkflow(projectRoot, options = {}) {
   catch (error) {
     const detail = error.mark ? ` (line ${error.mark.line + 1})` : '';
     throw new Error(`YAML syntax error in ${path}${detail}: ${error.reason || error.message}`, { cause: error });
+  }
+  const localPolicyPath = options.modelPolicyPath === undefined
+    ? join(projectRoot, '.loom', 'model-policy.local.yaml')
+    : options.modelPolicyPath;
+  const localPolicy = loadLocalModelPolicy(projectRoot, localPolicyPath);
+  if (localPolicy) {
+    parsed = {
+      ...parsed,
+      model_policy: mergeObjects(parsed.model_policy, localPolicy),
+    };
   }
   return validateWorkflow(parsed, { ...options, label: path });
 }

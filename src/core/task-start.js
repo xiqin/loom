@@ -123,6 +123,7 @@ export function assertTaskStartReady(specDir, taskId) {
   const task = taskById.get(taskId);
   if (!task) throw new Error(`Undeclared task: ${taskId}`);
   assertDeclaredTaskReady(specDir, task, tasks, dependencies);
+  return task;
 }
 
 /** List pending work alongside known, locally blocked tasks without taking ownership. */

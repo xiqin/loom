@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import yaml from 'js-yaml';
 import { getUserAdapter, USER_TOOL_IDS } from '../core/installer.js';
 import { validateModelPolicy } from '../core/model-policy.js';
+import { loadWorkflow } from '../core/workflow-contract.js';
 import { diagnoseAppHarness } from '../core/harness-diagnostics.js';
 import { findPromotionCandidates } from '../core/memory-promotion.js';
 import { getAdapterContract } from '../generated/tooling.js';
@@ -693,47 +693,48 @@ function diagnoseMemoryPromotion(cwd) {
   }
 }
 
-function diagnoseModelPolicy(loomDir) {
+export function diagnoseModelPolicy(loomDir) {
   const path = join(loomDir, 'workflow.yaml');
   const file = readDoctorTextFile(path);
   if (file.status !== 'ok') {
     return { status: 'not_configured', path, errors: [], warnings: [], mappedModels: 0, unmapped: null };
   }
-  let parsed;
   try {
-    parsed = yaml.load(file.content);
+    // Use the same loader as the runtime so the doctor sees the ignored,
+    // user-specific .loom/model-policy.local.yaml overlay as well.
+    const workflow = loadWorkflow(dirname(loomDir), { requirePipelines: false });
+    if (!workflow?.model_policy) {
+      return { status: 'not_configured', path, errors: [], warnings: [], mappedModels: 0, unmapped: null };
+    }
+    const checked = validateModelPolicy(workflow.model_policy);
+    if (!checked.ok) {
+      return {
+        status: 'error',
+        path,
+        errors: checked.errors,
+        warnings: checked.warnings,
+        mappedModels: 0,
+        unmapped: null,
+      };
+    }
+    return {
+      status: 'ok',
+      path,
+      errors: [],
+      warnings: checked.warnings,
+      mappedModels: checked.normalized.models.length,
+      unmapped: checked.normalized.unmapped,
+    };
   } catch (error) {
     return {
       status: 'error',
       path,
-      errors: [`YAML syntax error in workflow.yaml: ${error.reason || error.message}`],
+      errors: [error.message],
       warnings: [],
       mappedModels: 0,
       unmapped: null,
     };
   }
-  if (!parsed || typeof parsed !== 'object' || parsed.model_policy === undefined) {
-    return { status: 'not_configured', path, errors: [], warnings: [], mappedModels: 0, unmapped: null };
-  }
-  const checked = validateModelPolicy(parsed.model_policy);
-  if (!checked.ok) {
-    return {
-      status: 'error',
-      path,
-      errors: checked.errors,
-      warnings: checked.warnings,
-      mappedModels: 0,
-      unmapped: null,
-    };
-  }
-  return {
-    status: 'ok',
-    path,
-    errors: [],
-    warnings: checked.warnings,
-    mappedModels: checked.normalized.models.length,
-    unmapped: checked.normalized.unmapped,
-  };
 }
 
 function diagnoseConstitution(loomDir) {

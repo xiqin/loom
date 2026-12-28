@@ -10,6 +10,8 @@ user-invocable: true
 
 # 请求代码审查
 
+在 Codex 中获授权派发具体 Loom 任务的独立审查时，按 `loom-subagent-driven-development` 的“Codex 子任务派发”执行。运行 `loom tasks --spec-dir <specDir> --dispatch TN --role reviewer`，把返回的 `spawn_agent` 参数直接传给同名工具，`message` 第一行使用 `message_prefix`，随后附审查交接。解析失败或模型不可用时停止该次派发并说明原因。仅准备审查材料时不启动子任务。
+
 ## 触发条件
 
 - verification-before-completion 通过后，需要人工代码审查时

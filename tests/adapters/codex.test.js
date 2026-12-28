@@ -41,6 +41,40 @@ describe('CodexAdapter', () => {
     expect(adapter.capabilities.mcpConfig).toBe(true);
   });
 
+  it('manages only the Loom dispatch hook across install, update and uninstall', () => {
+    const home = join(TEST_DIR, '.codex');
+    const root = join(TEST_DIR, 'loom root');
+    vi.spyOn(adapter, 'getUserDir').mockReturnValue(home);
+    mkdirSync(home, { recursive: true });
+    mkdirSync(join(root, 'hooks'), { recursive: true });
+    writeFileSync(join(root, 'hooks/codex-dispatch.mjs'), '');
+    writeFileSync(join(home, 'config.toml'), '[mcp_servers.codegraph]\n');
+    const file = join(home, 'hooks.json');
+    const custom = { matcher: '^spawn_agent$', hooks: [{ type: 'command', command: 'user-hook' }] };
+    const original = { hooks: { PreToolUse: [custom], SessionStart: [] }, extra: true };
+    writeFileSync(file, JSON.stringify(original));
+    adapter.install(root, '1.0.0');
+    adapter.install(root, '1.0.0');
+    const hooks = JSON.parse(readFileSync(file, 'utf8')).hooks.PreToolUse;
+    expect(hooks).toHaveLength(2);
+    expect(hooks[0]).toEqual(custom);
+    expect(hooks[1].hooks[0].command).toContain('loom root/hooks/codex-dispatch.mjs"');
+    adapter.uninstall(root);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(original);
+  });
+
+  it('leaves malformed hooks.json untouched and reports the skipped hook', () => {
+    const home = join(TEST_DIR, '.codex');
+    vi.spyOn(adapter, 'getUserDir').mockReturnValue(home);
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'config.toml'), '[mcp_servers.codegraph]\n');
+    const file = join(home, 'hooks.json');
+    writeFileSync(file, '{broken');
+    expect(adapter.install(join(TEST_DIR, 'loom'), '1.0.0').join('\n')).toContain('skipped Loom dispatch');
+    adapter.uninstall(join(TEST_DIR, 'loom'));
+    expect(readFileSync(file, 'utf8')).toBe('{broken');
+  });
+
   it('installs skills and templates without removing non-loom skills', () => {
     vi.spyOn(adapter, 'getUserDir').mockReturnValue(join(TEST_DIR, '.codex'));
 

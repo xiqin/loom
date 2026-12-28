@@ -60,6 +60,8 @@ defaults:
 #   review:
 #     require_different_model: [medium, high]   # 中高复杂度要求 reviewer ≠ implementer 模型（未知身份时放行并标 unverified）
 
+# Model policy is optional. Keep personal model names in the ignored .loom/model-policy.local.yaml file.
+# When no personal policy is present, Loom uses the host model for implementation and review.
 reporting:
   on_complete:
     enabled: true

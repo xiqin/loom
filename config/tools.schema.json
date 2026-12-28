@@ -647,14 +647,21 @@
           "templates": true
         },
         "installScopes": ["user"],
-        "configSurfaces": ["config.toml", "skills/"],
-        "managedArtifacts": ["mcp_servers.loom", "mcp_servers.codegraph", "loom-* skills", "loom-init-project/templates"],
+        "configSurfaces": ["config.toml", "hooks.json", "skills/"],
+        "managedArtifacts": ["mcp_servers.loom", "mcp_servers.codegraph", "loom-* skills", "loom-init-project/templates", "Loom task model dispatch"],
         "directoryLayout": [
           {
             "scope": "user",
             "kind": "config",
             "path": ".",
             "pattern": "config.toml",
+            "lifecycle": "managed"
+          },
+          {
+            "scope": "user",
+            "kind": "config",
+            "path": ".",
+            "pattern": "hooks.json",
             "lifecycle": "managed"
           },
           {
@@ -699,6 +706,12 @@
             {
               "scope": "user",
               "access": "read-write",
+              "path": "hooks.json",
+              "reason": "manage the optional Codex spawn_agent model dispatch hook"
+            },
+            {
+              "scope": "user",
+              "access": "read-write",
               "path": "skills/loom-*",
               "reason": "publish loom skills and templates for Codex"
             }
@@ -710,11 +723,13 @@
           "install": [
             "copies loom skills into the Codex user skills directory",
             "copies loom-init-project templates when the skill is installed",
-            "adds loom and optional codegraph MCP servers to config.toml"
+            "adds loom and optional codegraph MCP servers to config.toml",
+            "registers a PreToolUse hook for marked spawn_agent requests subject to Codex trust review"
           ],
           "uninstall": [
             "removes loom-* skills from the Codex user skills directory",
-            "removes the loom MCP server from config.toml"
+            "removes the loom MCP server from config.toml",
+            "removes the Loom task model dispatch hook from hooks.json"
           ]
         },
         "versionProbe": {

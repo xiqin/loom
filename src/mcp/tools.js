@@ -14,6 +14,7 @@ import { HANDOFF_STATUSES, PipelineStateStore, scanAllSpecs } from '../core/stat
 import { MemoryStore } from '../core/memory-store.js';
 import { SpecLock } from '../core/lock.js';
 import { resolvePipelineDir } from '../core/spec-dir.js';
+import { resolveTaskDispatch } from '../core/task-dispatch.js';
 import { OPTIONAL_COMPACTION_GUIDANCE } from '../core/compression-guidance.js';
 import { loadContextIndex, DOC_KEYS } from '../core/context-index.js';
 import { SkillLoader } from '../core/skill-loader.js';
@@ -98,6 +99,7 @@ function summarizePipelineContext(ctx, { handoffLimit = DEFAULT_HANDOFF_LIMIT } 
     constraints: ctx.constraints,
     forbidden_actions: ctx.forbidden_actions,
     tasks_summary: ctx.tasks_summary,
+    ...(ctx.dispatch && { dispatch: ctx.dispatch }),
     started_at: ctx.started_at,
     updated_at: ctx.updated_at,
     detail: 'summary'
@@ -179,6 +181,8 @@ export const TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         spec_dir: { type: 'string', description: 'Path to spec directory (optional if attached)' },
+        task_id: { type: 'string', description: 'Together with role, resolve spawn_agent arguments for this task' },
+        role: { type: 'string', enum: ['implementer', 'reviewer'] },
         detail: { type: 'string', enum: ['summary', 'full'], description: 'summary/default returns compact context; full returns all handoff summaries' },
         handoff_limit: { type: 'number', description: 'Max handoff summaries in summary mode (default 5)' }
       }
@@ -1072,6 +1076,11 @@ const TOOL_HANDLERS = {
     const engine = new PipelineEngine(projectRoot, safeResolveSpecDir(projectRoot, specDir));
     const ctx = engine.getStageContext();
     if (!ctx) return { error: 'Pipeline not initialized' };
+    if (args.task_id !== undefined || args.role !== undefined) {
+      ctx.dispatch = resolveTaskDispatch(projectRoot, {
+        spec_dir: specDir, task_id: args.task_id, role: args.role,
+      });
+    }
     const currentStep = engine.getSteps().find(s => s.id === ctx.current_stage);
     ctx.constraints = {
       must_produce: currentStep?.outputs || [],

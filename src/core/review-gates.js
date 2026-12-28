@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { captureCodeSnapshot, resolveVerificationDirectory } from './code-snapshot.js';
 import { captureCorrectionMemory } from './memory-promotion.js';
@@ -71,13 +71,13 @@ export function validateBlockingFindings({ specDir, projectRoot, trustedPublicKe
   return { ok: errors.length === 0, errors, blocking, finding_count: seen.size };
 }
 
-function readTaskExecutedBy(specDir, taskId, receipt) {
+export function readTaskExecutedBy(specDir, taskId, receipt) {
   if (receipt?.executed_by) return receipt.executed_by;
   for (const rel of [`task-states/${taskId}.state.json`, `handoffs/${taskId}.json`]) {
     const abs = join(specDir, rel);
     if (!existsSync(abs)) continue;
     try {
-      const parsed = JSON.parse(readFileSync(abs, 'utf8'));
+      const parsed = JSON.parse(readPolicyArtifact(specDir, rel).bytes.toString('utf8'));
       if (parsed?.executed_by) return parsed.executed_by;
     } catch {
       // Ignore malformed optional sidecar when reading executed_by metadata.

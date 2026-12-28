@@ -29,6 +29,7 @@ AI 工程化框架。把需求、规范、上下文、执行过程"织"成一套
 | OpenCode       | full     | `AGENTS.md`                       | ✅     | ✅    | ✅     | ✅       |
 
 - **full**：完整支持，适配器已实现
+- Codex 另有可选的 [子任务模型派发](docs/model-policy-local.md) 钩子，只处理带 Loom 任务标记的 `spawn_agent`。安装后在 Codex 的 `/hooks` 中审核信任。
 - **Hooks**：Claude Code 通过插件接入完整 hook 运行时；OpenCode 适配器已注册插件和 MCP，原生事件 hook 的运行时扩展仍以 `config/tools.schema.json` 的适配器契约为准。
 - **适配器契约**：工具能力、安装范围、配置面、loom-managed 产物和版本探测方式以 `config/tools.schema.json` 的 `contract` 为单一源，并生成到 `src/generated/tooling.js` 的 `ADAPTER_CONTRACTS`；`loom doctor` 会基于契约输出一致性和版本诊断
 

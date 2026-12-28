@@ -1,8 +1,51 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { BaseAdapter, codegraphMcpDescriptor } from './base.js';
 import { readTextConfig } from './config-utils.js';
+
+const DISPATCH_MATCHER = '^spawn_agent$';
+const DISPATCH_STATUS = 'Loom task model dispatch';
+
+function updateDispatchHook(home, loomRoot, log) {
+  const path = join(home, 'hooks.json');
+  if (!loomRoot && !existsSync(path)) return;
+  try {
+    const config = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) : {};
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid root');
+    if (config.hooks === undefined) config.hooks = {};
+    const hooks = config.hooks;
+    if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) throw new Error('Invalid hooks');
+    const entries = hooks.PreToolUse === undefined ? [] : hooks.PreToolUse;
+    if (!Array.isArray(entries)) throw new Error('Invalid PreToolUse');
+    const managed = entry => entry?.matcher === DISPATCH_MATCHER &&
+      Array.isArray(entry.hooks) && entry.hooks.length === 1 &&
+      entry.hooks[0]?.statusMessage === DISPATCH_STATUS;
+    const index = entries.findIndex(managed);
+    if (loomRoot) {
+      const script = resolve(loomRoot, 'hooks', 'codex-dispatch.mjs').replaceAll('\\', '/');
+      if (!existsSync(script)) throw new Error('Missing codex-dispatch.mjs');
+      if (/["$`%\r\n]/.test(script)) throw new Error('Unsupported hook path');
+      const handler = {
+        type: 'command', command: `node "${script}"`, timeout: 10, statusMessage: DISPATCH_STATUS,
+      };
+      if (index !== -1 && entries[index].hooks[0].command === handler.command) return;
+      entries[index === -1 ? entries.length : index] = { matcher: DISPATCH_MATCHER, hooks: [handler] };
+    } else {
+      if (index === -1) return;
+      entries.splice(index, 1);
+    }
+    if (entries.length) hooks.PreToolUse = entries;
+    else delete hooks.PreToolUse;
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    log.push(loomRoot
+      ? '  Codex: Loom model dispatch registered. Review trust in /hooks.'
+      : '  Codex: Loom model dispatch removed');
+  } catch (error) {
+    log.push(`  Codex: skipped Loom dispatch hook in hooks.json (${error.message})`);
+  }
+}
 
 function tomlString(value) {
   return JSON.stringify(value);
@@ -85,11 +128,13 @@ export class CodexAdapter extends BaseAdapter {
   _postInstall(loomRoot, version, log) {
     this._copyTemplates(loomRoot, log);
     this._ensureMcpConfig(log);
+    updateDispatchHook(this.getUserDir(), loomRoot, log);
   }
 
   uninstall(loomRoot) {
     const log = super.uninstall(loomRoot);
     this._removeMcpConfig(log);
+    updateDispatchHook(this.getUserDir(), null, log);
     return log;
   }
 

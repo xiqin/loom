@@ -781,6 +781,9 @@ program
   .command('tasks')
   .description('Analyse task file ownership and output safe parallel execution batches')
   .requiredOption('--spec-dir <path>', 'Path to spec directory')
+  .option('--cwd <path>', 'Project root')
+  .option('--dispatch <task-id>', 'Print JSON spawn arguments for a ready task without starting it')
+  .option('--role <role>', 'Dispatch as implementer or reviewer')
   .option('--validate', 'Validate dependencies and file ownership; exit 1 if invalid')
   .action(async (options) => {
     const { default: tasksCommand } = await import('./commands/tasks.js');

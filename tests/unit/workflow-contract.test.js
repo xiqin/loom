@@ -103,6 +103,29 @@ describe('workflow v2 contract at the parser boundary', () => {
     const { root } = project({ pipelines: { feature: [{ id: 'executing' }, { id: 'converge', validators: ['convergence-pass'] }] } });
     expect(loadWorkflow(root).pipelines.feature).toHaveLength(2);
   });
+
+  it('loads an ignored personal model policy without changing the shared workflow', () => {
+    const { root } = project();
+    expect(loadWorkflow(root).model_policy).toBeUndefined();
+    writeFileSync(join(root, '.loom', 'model-policy.local.yaml'), yaml.dump({
+      model_policy: {
+        unmapped: 'standard',
+        models: [{ match: 'gpt-6.2-sol*', tier: 'standard' }],
+        dispatch: { medium: { model: 'gpt-6.2-sol', reasoning_effort: 'high' } },
+        review: { require_different_model: [] },
+      },
+    }));
+    const loaded = loadWorkflow(root);
+    expect(loaded.model_policy.models).toEqual([{ match: 'gpt-6.2-sol*', tier: 'standard' }]);
+    expect(loaded.model_policy.dispatch.medium.model).toBe('gpt-6.2-sol');
+    expect(loaded.pipelines.feature).toHaveLength(2);
+  });
+
+  it('rejects local files that attempt to override workflow fields', () => {
+    const { root } = project();
+    writeFileSync(join(root, '.loom', 'model-policy.local.yaml'), yaml.dump({ pipelines: {} }));
+    expect(() => loadWorkflow(root)).toThrow(/Local model policy must contain a model_policy object/);
+  });
 });
 
 describe('adapter capability contracts', () => {

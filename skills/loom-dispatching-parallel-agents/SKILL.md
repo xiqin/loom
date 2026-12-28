@@ -16,7 +16,7 @@ user-invocable: true
 
 **限制条件：** 仅当多个 task 之间**无依赖、无共享文件修改**时才可并行。若 task 间有文件冲突，必须退回到 loom-subagent-driven-development 的串行模式。
 
-**模型选择：** 并行任务通常使用便宜模型（cheap model），因为它们大多是机械实现任务。
+**模型选择** 按每个 task 的复杂度与角色读取项目模型策略，未指定模型时继承宿主。
 
 **会话边界：** 每个并行任务必须使用独立 fresh subagent。派发前必须有确认过的 task 边界和必要 handoff；不要把主会话原始上下文复制给所有 subagent。
 
@@ -45,9 +45,9 @@ user-invocable: true
 将可并行的任务分组：
 
 ```
-组 1: [Task 1, Task 2] → 并行执行（使用 cheap model）
-组 2: [Task 3, Task 4] → 等组 1 完成后并行执行（使用 standard model）
-组 3: [Task 5] → 等组 2 完成后执行（使用 capable model）
+组 1: [Task 1, Task 2] → 并行执行
+组 2: [Task 3, Task 4] → 等组 1 完成后并行执行
+组 3: [Task 5] → 等组 2 完成后执行
 ```
 
 ### Step 3：并行派发
@@ -55,17 +55,17 @@ user-invocable: true
 对同一组的任务，同时派发 subagent：
 
 ```
-派发 Task 1 subagent (cheap) ──→ ┐
-                                  ├→ 全部完成后进入组 2
-派发 Task 2 subagent (cheap) ──→ ┘
+派发 Task 1 subagent ──→ ┐
+                          ├→ 全部完成后进入组 2
+派发 Task 2 subagent ──→ ┘
 ```
 
-模型选择：并行任务通常使用便宜模型（机械实现），集成/复杂任务使用标准/强模型。
+在 Codex 中按 `loom-subagent-driven-development` 的“Codex 子任务派发”执行。获授权后逐个运行 `loom tasks --spec-dir <specDir> --dispatch TN --role implementer`，审查和独立验收改用 `reviewer`。将每个结果的 `spawn_agent` 参数直接传入同名原生工具，`message` 第一行使用各自的 `message_prefix`，随后附完整交接。解析失败或模型不可用时报告并停止对应派发。
 
 ## 并行派发模板
 
 ```
-并行派发以下独立任务（使用 cheap model）：
+并行派发以下独立任务：
 
 ## Task N: <任务名>
 <完整 task 内容>
@@ -77,7 +77,6 @@ user-invocable: true
 - 每个 subagent 独立工作，互不干扰
 - 如发现与其他任务有冲突，立即报告
 - 完成后输出创建/修改的文件列表
-- 使用 cheap model（除非任务复杂）
 ```
 
 ## 约束
@@ -86,5 +85,4 @@ user-invocable: true
 - 并行任务不能修改同一文件
 - 必须等待所有并行 subagent 完成后才能继续
 - 并行任务的结果需要合并验证
-- 根据任务复杂度选择模型（cheap/standard/capable）
 - 每个并行 subagent 只接收自己的 task、必要 spec 片段、subagent-context 和相关 handoff
